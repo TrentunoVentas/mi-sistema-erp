@@ -5,28 +5,65 @@ import {
 } from '../core/utils.js';
 import { navigateTo } from '../core/router.js';
 
-export const ExistenciasModule = {
+export const InventarioModule = {
     id: 'existencias',
     label: 'Existencias',
 
     async render(container) {
-        const [{ data: prods, error }, { data: incomingRows }] = await Promise.all([
+        const [{ data: prods, error }, { data: comprasDet }, { data: trasladosDet }] = await Promise.all([
             supabase.from('productos').select('*'),
-            supabase.from('compras_detalle').select('producto_id, cantidad, compras!inner(estado)').eq('compras.estado', 'POR_LLEGAR')
+            supabase.from('compras_detalle').select('producto_id, cantidad, costo_unitario, compras!inner(estado)'),
+            supabase.from('traslados_detalle').select('producto_id, cantidad, traslados!inner(estado)')
         ]);
 
         if (error) return alert(error.message);
 
-        const incomingMap = new Map();
-        (incomingRows || []).forEach(r => {
-            incomingMap.set(r.producto_id, (incomingMap.get(r.producto_id) || 0) + (Number(r.cantidad) || 0));
+        // Cálculo exacto por producto desde documentos confirmados y en camino
+        const statsMap = new Map();
+        const ensure = (id) => {
+            if (!statsMap.has(id)) {
+                statsMap.set(id, { comprado: 0, trasladado: 0, enCamino: 0, costoTotal: 0 });
+            }
+            return statsMap.get(id);
+        };
+
+        (comprasDet || []).forEach(r => {
+            const st = r.compras?.estado;
+            const qty = Number(r.cantidad) || 0;
+            const cost = Number(r.costo_unitario) || 0;
+            if (st === 'CONFIRMADO') {
+                const s = ensure(r.producto_id);
+                s.comprado += qty;
+                s.costoTotal += qty * cost;
+            } else if (st === 'POR_LLEGAR') {
+                const s = ensure(r.producto_id);
+                s.enCamino += qty;
+            }
         });
 
-        const list = sortByProductFamily((prods || []).map(p => ({
-            ...p,
-            categoria: (p.categoria && p.categoria.trim()) ? p.categoria.trim() : 'General',
-            en_camino: incomingMap.get(p.id) || 0
-        })));
+        (trasladosDet || []).forEach(r => {
+            if (r.traslados?.estado === 'CONFIRMADO') {
+                const s = ensure(r.producto_id);
+                s.trasladado += Number(r.cantidad) || 0;
+            }
+        });
+
+        const list = sortByProductFamily((prods || []).map(p => {
+            const s = statsMap.get(p.id);
+            const stockGeneral = s ? (s.comprado - s.trasladado) : (Number(p.stock_general) || 0);
+            const stockTienda = s ? s.trasladado : (Number(p.stock_tienda) || 0);
+            const enCamino = s ? s.enCamino : 0;
+            const costoProm = (s && s.comprado > 0) ? (s.costoTotal / s.comprado) : (Number(p.costo_promedio) || 0);
+
+            return {
+                ...p,
+                categoria: (p.categoria && p.categoria.trim()) ? p.categoria.trim() : 'General',
+                stock_general: stockGeneral,
+                stock_tienda: stockTienda,
+                en_camino: enCamino,
+                costo_promedio: costoProm
+            };
+        }));
 
         const categories = Array.from(new Set(list.map(p => p.categoria))).sort((a, b) => a.localeCompare(b));
 
@@ -98,7 +135,7 @@ export const ExistenciasModule = {
             const mode = document.getElementById('stock-mode-filter').value;
 
             currentFiltered = list.filter(p => {
-                const total = (Number(p.stock_general) || 0) + (Number(p.stock_tienda) || 0);
+                const total = p.stock_general + p.stock_tienda;
                 const matchQ = !q || p.codigo.toLowerCase().includes(q) || p.descripcion.toLowerCase().includes(q) || p.categoria.toLowerCase().includes(q);
                 const matchCat = cat === 'ALL' || p.categoria === cat;
                 const matchMode =
@@ -112,11 +149,11 @@ export const ExistenciasModule = {
             let sumGen = 0, sumTnd = 0, sumTot = 0, sumCamino = 0, sumVal = 0;
 
             document.getElementById('stock-tbody').innerHTML = currentFiltered.map(p => {
-                const gen = Number(p.stock_general) || 0;
-                const tnd = Number(p.stock_tienda) || 0;
+                const gen = p.stock_general;
+                const tnd = p.stock_tienda;
                 const tot = gen + tnd;
-                const camino = Number(p.en_camino) || 0;
-                const cost = Number(p.costo_promedio) || 0;
+                const camino = p.en_camino;
+                const cost = p.costo_promedio;
                 const val = tot * cost;
 
                 sumGen += gen;
@@ -137,7 +174,7 @@ export const ExistenciasModule = {
                             <span class="lg:hidden block text-[10px] text-gray-500">${p.categoria}</span>
                         </td>
                         <td class="py-2 px-3 hidden lg:table-cell text-gray-600">${p.categoria}</td>
-                        <td class="py-2 px-3 text-right">${formatQty(gen)}</td>
+                        <td class="py-2 px-3 text-right ${gen < 0 ? 'text-[#B11917] font-bold' : ''}">${formatQty(gen)}</td>
                         <td class="py-2 px-3 text-right font-semibold text-[#44160D]">${formatQty(tnd)}</td>
                         <td class="py-2 px-3 text-right font-bold">${formatQty(tot)}</td>
                         <td class="py-2 px-3 text-right font-bold ${camino > 0 ? 'text-sky-700' : 'text-gray-400'}">
@@ -178,21 +215,17 @@ export const ExistenciasModule = {
 
         document.getElementById('btn-export-xlsx-stock').onclick = () => {
             const rows = currentFiltered.map(p => {
-                const gen = Number(p.stock_general) || 0;
-                const tnd = Number(p.stock_tienda) || 0;
-                const tot = gen + tnd;
-                const camino = Number(p.en_camino) || 0;
-                const cost = Number(p.costo_promedio) || 0;
+                const tot = p.stock_general + p.stock_tienda;
                 return {
                     Codigo: p.codigo,
                     Descripcion: p.descripcion,
                     Categoria: p.categoria,
-                    Almacen_General: gen,
-                    Almacen_Tienda: tnd,
+                    Almacen_General: p.stock_general,
+                    Almacen_Tienda: p.stock_tienda,
                     Total_A_La_Mano: tot,
-                    En_Camino_ETA: camino,
-                    Costo_Promedio: cost,
-                    Valor_Inventario: Number((tot * cost).toFixed(2))
+                    En_Camino_ETA: p.en_camino,
+                    Costo_Promedio: Number(p.costo_promedio.toFixed(4)),
+                    Valor_Inventario: Number((tot * p.costo_promedio).toFixed(2))
                 };
             });
             downloadExcelTemplate(`Existencias_EstiloCarpintero_${new Date().toISOString().slice(0, 10)}.xlsx`, 'Existencias', rows);
@@ -203,24 +236,20 @@ export const ExistenciasModule = {
             let sumGen = 0, sumTnd = 0, sumTot = 0, sumCamino = 0, sumVal = 0;
 
             const rowsHtml = currentFiltered.map(p => {
-                const gen = Number(p.stock_general) || 0;
-                const tnd = Number(p.stock_tienda) || 0;
-                const tot = gen + tnd;
-                const camino = Number(p.en_camino) || 0;
-                const cost = Number(p.costo_promedio) || 0;
-                const val = tot * cost;
-                sumGen += gen; sumTnd += tnd; sumTot += tot; sumCamino += camino; sumVal += val;
+                const tot = p.stock_general + p.stock_tienda;
+                const val = tot * p.costo_promedio;
+                sumGen += p.stock_general; sumTnd += p.stock_tienda; sumTot += tot; sumCamino += p.en_camino; sumVal += val;
 
                 return `
                     <tr>
                         <td><img src="${p.imagen_url || PLACEHOLDER_IMG}" class="prod-img"></td>
                         <td class="mono">${p.codigo}</td>
                         <td>${p.descripcion} <span style="color:#666; font-size:9px;">(${p.categoria})</span></td>
-                        <td class="text-right">${formatQty(gen)}</td>
-                        <td class="text-right">${formatQty(tnd)}</td>
+                        <td class="text-right">${formatQty(p.stock_general)}</td>
+                        <td class="text-right">${formatQty(p.stock_tienda)}</td>
                         <td class="text-right bold">${formatQty(tot)}</td>
-                        <td class="text-right" style="color:#0369A1;">${camino > 0 ? `+${formatQty(camino)}` : '0,00'}</td>
-                        <td class="text-right">${formatMoney(cost)}</td>
+                        <td class="text-right" style="color:#0369A1;">${p.en_camino > 0 ? `+${formatQty(p.en_camino)}` : '0,00'}</td>
+                        <td class="text-right">${formatMoney(p.costo_promedio)}</td>
                         <td class="text-right bold">${formatMoney(val)}</td>
                     </tr>
                 `;

@@ -181,16 +181,15 @@ export const ProductosModule = {
                                 <div class="bg-white border border-gray-300 hover:border-[#44160D] rounded-xs p-3 flex justify-between gap-2.5 cursor-pointer shadow-2xs transition prod-card" data-id="${p.id}">
                                     <div class="min-w-0 flex-1 flex flex-col justify-between">
                                         <div>
-                                            <div class="flex items-center gap-1.5 mb-1 flex-wrap">
-                                                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-[#44160D] border border-amber-200/80 truncate max-w-[140px]">
-                                                    ${p.categoria}
-                                                </span>
-                                                ${p.en_camino > 0 ? `
-                                                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
-                                                        +${formatQty(p.en_camino)} camino
-                                                    </span>
-                                                ` : ''}
-                                            </div>
+                                            <div class="flex items-center gap-1.5 border border-gray-300 px-2.5 py-1 rounded bg-white">
+                            <span class="text-[#44160D]">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                            </span>
+                            <div class="leading-tight">
+                                <span class="block text-[10px] text-gray-500">A la mano</span>
+                                <span class="block text-xs font-extrabold text-gray-900">${formatQty(totalStock)}</span>
+                            </div>
+                        </div>
                                             <h3 class="text-xs font-bold text-gray-900 line-clamp-2 leading-snug" title="${p.descripcion}">
                                                 ${p.descripcion}
                                             </h3>
