@@ -10,40 +10,74 @@ export const ProductosModule = {
     label: 'Catálogo',
     viewMode: 'kanban', // 'kanban' | 'list'
 
-    async getIncomingMap() {
-        const { data } = await supabase
-            .from('compras_detalle')
-            .select('producto_id, cantidad, compras!inner(estado)')
-            .eq('compras.estado', 'POR_LLEGAR');
+    async getStockStatsMap() {
+        const [{ data: comprasDet }, { data: trasladosDet }] = await Promise.all([
+            supabase.from('compras_detalle').select('producto_id, cantidad, costo_unitario, compras!inner(estado)'),
+            supabase.from('traslados_detalle').select('producto_id, cantidad, traslados!inner(estado)')
+        ]);
 
         const map = new Map();
-        (data || []).forEach(row => {
-            const prev = map.get(row.producto_id) || 0;
-            map.set(row.producto_id, prev + (Number(row.cantidad) || 0));
+        const ensure = (id) => {
+            if (!map.has(id)) {
+                map.set(id, { comprado: 0, trasladado: 0, enCamino: 0, costoTotal: 0 });
+            }
+            return map.get(id);
+        };
+
+        (comprasDet || []).forEach(r => {
+            const st = r.compras?.estado;
+            const qty = Number(r.cantidad) || 0;
+            const cost = Number(r.costo_unitario) || 0;
+            if (st === 'CONFIRMADO') {
+                const s = ensure(r.producto_id);
+                s.comprado += qty;
+                s.costoTotal += qty * cost;
+            } else if (st === 'POR_LLEGAR') {
+                const s = ensure(r.producto_id);
+                s.enCamino += qty;
+            }
         });
+
+        (trasladosDet || []).forEach(r => {
+            if (r.traslados?.estado === 'CONFIRMADO') {
+                const s = ensure(r.producto_id);
+                s.trasladado += Number(r.cantidad) || 0;
+            }
+        });
+
         return map;
     },
 
     async render(container) {
-        const [{ data: prods, error }, incomingMap] = await Promise.all([
+        const [{ data: prods, error }, statsMap] = await Promise.all([
             supabase.from('productos').select('*'),
-            this.getIncomingMap()
+            this.getStockStatsMap()
         ]);
 
         if (error) return alert(error.message);
 
-        const list = sortByProductFamily((prods || []).map(p => ({
-            ...p,
-            categoria: (p.categoria && p.categoria.trim()) ? p.categoria.trim() : 'General',
-            en_camino: incomingMap.get(p.id) || 0
-        })));
+        const list = sortByProductFamily((prods || []).map(p => {
+            const s = statsMap.get(p.id);
+            const stockGeneral = s ? (s.comprado - s.trasladado) : (Number(p.stock_general) || 0);
+            const stockTienda = s ? s.trasladado : (Number(p.stock_tienda) || 0);
+            const enCamino = s ? s.enCamino : 0;
+            const costoProm = (s && s.comprado > 0) ? (s.costoTotal / s.comprado) : (Number(p.costo_promedio) || 0);
+
+            return {
+                ...p,
+                categoria: (p.categoria && p.categoria.trim()) ? p.categoria.trim() : 'General',
+                stock_general: stockGeneral,
+                stock_tienda: stockTienda,
+                en_camino: enCamino,
+                costo_promedio: costoProm
+            };
+        }));
 
         const categories = Array.from(new Set(list.map(p => p.categoria))).sort((a, b) => a.localeCompare(b));
         const totalEnCamino = list.reduce((a, p) => a + p.en_camino, 0);
 
         container.innerHTML = `
             <div class="bg-white border-b border-gray-300 px-3 md:px-5 py-2.5 flex flex-col gap-2.5">
-                <!-- Fila 1: Acciones y Selector de Vista -->
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="flex items-center gap-2 flex-wrap">
                         <button id="btn-nuevo-prod" class="bg-[#44160D] hover:bg-[#2B0D07] text-white px-3 py-1.5 rounded text-xs font-semibold">
@@ -60,7 +94,6 @@ export const ProductosModule = {
                         ` : ''}
                     </div>
 
-                    <!-- Alternar Vista Kanban / Lista -->
                     <div class="inline-flex rounded border border-gray-300 overflow-hidden text-xs">
                         <button id="btn-view-kanban" class="px-2.5 py-1 flex items-center gap-1 font-semibold ${this.viewMode === 'kanban' ? 'bg-[#44160D] text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}" title="Vista Tarjetas (Kanban)">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
@@ -73,7 +106,6 @@ export const ProductosModule = {
                     </div>
                 </div>
 
-                <!-- Fila 2: Buscador y Filtros -->
                 <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
                     <div class="relative sm:col-span-6">
                         <span class="absolute left-2.5 top-2.5">${Icons.search}</span>
@@ -99,7 +131,6 @@ export const ProductosModule = {
                 </div>
             </div>
 
-            <!-- Contenedor de Resultados (Kanban o Lista) -->
             <div id="prod-content" class="p-3 md:p-4 flex-1"></div>
 
             <!-- Modal Carga Masiva de Productos -->
@@ -155,12 +186,12 @@ export const ProductosModule = {
             const filtered = list.filter(p => {
                 const matchText = !q || p.codigo.toLowerCase().includes(q) || p.descripcion.toLowerCase().includes(q) || p.categoria.toLowerCase().includes(q);
                 const matchCat = cat === 'ALL' || p.categoria === cat;
-                const totalStock = (Number(p.stock_general) || 0) + (Number(p.stock_tienda) || 0);
+                const total = p.stock_general + p.stock_tienda;
                 const matchSt =
                     st === 'ALL' ||
-                    (st === 'IN_STOCK' && totalStock > 0) ||
+                    (st === 'IN_STOCK' && total > 0) ||
                     (st === 'INCOMING' && p.en_camino > 0) ||
-                    (st === 'OUT_OF_STOCK' && totalStock <= 0);
+                    (st === 'OUT_OF_STOCK' && total <= 0);
                 return matchText && matchCat && matchSt;
             });
 
@@ -176,20 +207,21 @@ export const ProductosModule = {
                 contentEl.innerHTML = `
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 md:gap-3">
                         ${filtered.map(p => {
-                            const total = (Number(p.stock_general) || 0) + (Number(p.stock_tienda) || 0);
+                            const total = p.stock_general + p.stock_tienda;
                             return `
                                 <div class="bg-white border border-gray-300 hover:border-[#44160D] rounded-xs p-3 flex justify-between gap-2.5 cursor-pointer shadow-2xs transition prod-card" data-id="${p.id}">
                                     <div class="min-w-0 flex-1 flex flex-col justify-between">
                                         <div>
-                                            <div class="flex items-center gap-1.5 border border-gray-300 px-2.5 py-1 rounded bg-white">
-                            <span class="text-[#44160D]">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-                            </span>
-                            <div class="leading-tight">
-                                <span class="block text-[10px] text-gray-500">A la mano</span>
-                                <span class="block text-xs font-extrabold text-gray-900">${formatQty(totalStock)}</span>
-                            </div>
-                        </div>
+                                            <div class="flex items-center gap-1.5 mb-1 flex-wrap">
+                                                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-[#44160D] border border-amber-200/80 truncate max-w-[140px]">
+                                                    ${p.categoria}
+                                                </span>
+                                                ${p.en_camino > 0 ? `
+                                                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
+                                                        +${formatQty(p.en_camino)} camino
+                                                    </span>
+                                                ` : ''}
+                                            </div>
                                             <h3 class="text-xs font-bold text-gray-900 line-clamp-2 leading-snug" title="${p.descripcion}">
                                                 ${p.descripcion}
                                             </h3>
@@ -235,9 +267,7 @@ export const ProductosModule = {
                             </thead>
                             <tbody class="divide-y divide-gray-200">
                                 ${filtered.map(p => {
-                                    const gen = Number(p.stock_general) || 0;
-                                    const tnd = Number(p.stock_tienda) || 0;
-                                    const total = gen + tnd;
+                                    const total = p.stock_general + p.stock_tienda;
                                     return `
                                         <tr class="hover:bg-amber-50/40 cursor-pointer prod-card" data-id="${p.id}">
                                             <td class="py-2 px-3">
@@ -251,8 +281,8 @@ export const ProductosModule = {
                                             <td class="py-2 px-3 hidden md:table-cell">
                                                 <span class="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-[#44160D] border border-amber-200">${p.categoria}</span>
                                             </td>
-                                            <td class="py-2 px-3 text-right hidden sm:table-cell">${formatQty(gen)}</td>
-                                            <td class="py-2 px-3 text-right hidden sm:table-cell">${formatQty(tnd)}</td>
+                                            <td class="py-2 px-3 text-right hidden sm:table-cell">${formatQty(p.stock_general)}</td>
+                                            <td class="py-2 px-3 text-right hidden sm:table-cell">${formatQty(p.stock_tienda)}</td>
                                             <td class="py-2 px-3 text-right font-bold ${total > 0 ? 'text-gray-900' : 'text-[#B11917]'}">${formatQty(total)}</td>
                                             <td class="py-2 px-3 text-right font-bold ${p.en_camino > 0 ? 'text-sky-700' : 'text-gray-400'}">
                                                 ${p.en_camino > 0 ? `+${formatQty(p.en_camino)}` : '0,00'}
@@ -382,15 +412,20 @@ export const ProductosModule = {
                 supabase.from('traslados_detalle').select('cantidad, traslados(id, codigo_doc, fecha, estado)').eq('producto_id', productId)
             ]);
 
-            p = {
-                ...prod,
-                categoria: (prod.categoria && prod.categoria.trim()) ? prod.categoria.trim() : 'General'
-            };
+            let comprado = 0;
+            let trasladado = 0;
+            let costoTotal = 0;
 
             (cDet || []).forEach(c => {
-                if (c.compras?.estado === 'POR_LLEGAR') {
-                    enCamino += Number(c.cantidad) || 0;
+                const qty = Number(c.cantidad) || 0;
+                const cost = Number(c.costo_unitario) || 0;
+                if (c.compras?.estado === 'CONFIRMADO') {
+                    comprado += qty;
+                    costoTotal += qty * cost;
+                } else if (c.compras?.estado === 'POR_LLEGAR') {
+                    enCamino += qty;
                 }
+
                 if (c.compras && ['CONFIRMADO', 'POR_LLEGAR'].includes(c.compras.estado)) {
                     movimientos.push({
                         fecha: c.compras.fecha,
@@ -407,6 +442,7 @@ export const ProductosModule = {
 
             (tDet || []).forEach(t => {
                 if (t.traslados?.estado === 'CONFIRMADO') {
+                    trasladado += Number(t.cantidad) || 0;
                     movimientos.push({
                         fecha: t.traslados.fecha,
                         doc: t.traslados.codigo_doc,
@@ -419,6 +455,15 @@ export const ProductosModule = {
                     });
                 }
             });
+
+            p = {
+                ...prod,
+                categoria: (prod.categoria && prod.categoria.trim()) ? prod.categoria.trim() : 'General',
+                stock_general: comprado - trasladado,
+                stock_tienda: trasladado,
+                costo_promedio: comprado > 0 ? (costoTotal / comprado) : (Number(prod.costo_promedio) || 0)
+            };
+
             movimientos.sort((a, b) => b.fecha.localeCompare(a.fecha));
         }
 
@@ -439,7 +484,9 @@ export const ProductosModule = {
                 ${productId ? `
                     <div class="flex items-center gap-1.5 flex-wrap">
                         <div class="flex items-center gap-1.5 border border-gray-300 px-2.5 py-1 rounded bg-white">
-                            <span class="text-[#44160D]">${Icons.box}</span>
+                            <span class="text-[#44160D]">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                            </span>
                             <div class="leading-tight">
                                 <span class="block text-[10px] text-gray-500">A la mano</span>
                                 <span class="block text-xs font-extrabold text-gray-900">${formatQty(totalStock)}</span>
