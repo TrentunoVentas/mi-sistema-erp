@@ -296,3 +296,108 @@ export function openPrintableReport({ title, docCode, subtitle = '', metaPairs =
     `);
     win.document.close();
 }
+// Autocompletado interactivo tipo Odoo para líneas de productos
+export function attachProductAutocomplete(inputEl, products, onSelect) {
+    if (!inputEl) return;
+
+    let dropdown = null;
+    let activeIdx = 0;
+    let currentMatches = [];
+
+    const closeDropdown = () => {
+        if (dropdown) {
+            dropdown.remove();
+            dropdown = null;
+        }
+    };
+
+    const selectItem = (prod) => {
+        inputEl.value = `[${prod.codigo}] ${prod.descripcion}`;
+        closeDropdown();
+        onSelect(prod);
+    };
+
+    const renderDropdown = () => {
+        const q = inputEl.value.trim().toLowerCase();
+        // Si el texto coincide exactamente con el producto ya elegido, muestra toda la lista al hacer clic
+        const isExactSelected = products.some(p => `[${p.codigo}] ${p.descripcion}`.toLowerCase() === q);
+
+        currentMatches = (!q || isExactSelected)
+            ? products.slice(0, 12)
+            : products.filter(p =>
+                p.codigo.toLowerCase().includes(q) ||
+                p.descripcion.toLowerCase().includes(q)
+            ).slice(0, 12);
+
+        activeIdx = 0;
+
+        if (!dropdown) {
+            dropdown = document.createElement('div');
+            dropdown.className = 'fixed z-50 bg-white border border-gray-300 rounded-xs shadow-xl max-h-64 overflow-y-auto text-xs';
+            document.body.appendChild(dropdown);
+        }
+
+        const rect = inputEl.getBoundingClientRect();
+        dropdown.style.left = `${rect.left}px`;
+        dropdown.style.top = `${rect.bottom + 2}px`;
+        dropdown.style.width = `${Math.max(rect.width, 420)}px`;
+
+        if (!currentMatches.length) {
+            dropdown.innerHTML = `<div class="px-3 py-2 text-gray-400 italic">Sin coincidencias para "${inputEl.value}"</div>`;
+            return;
+        }
+
+        dropdown.innerHTML = currentMatches.map((p, idx) => `
+            <div data-idx="${idx}" class="ac-opt px-3 py-1.5 cursor-pointer flex items-center justify-between gap-2 border-b border-gray-100 last:border-0 ${
+                idx === activeIdx ? 'bg-gray-200/80 text-gray-900 font-semibold' : 'text-gray-700 hover:bg-gray-100'
+            }">
+                <span class="truncate"><strong class="font-mono text-[#44160D]">[${p.codigo}]</strong> ${p.descripcion}</span>
+                <span class="text-[10px] text-gray-400 shrink-0">Disp: ${formatQty(p.stock_general)}</span>
+            </div>
+        `).join('');
+
+        dropdown.querySelectorAll('.ac-opt').forEach(opt => {
+            opt.onmousedown = (e) => {
+                e.preventDefault();
+                selectItem(currentMatches[parseInt(opt.dataset.idx)]);
+            };
+        });
+    };
+
+    const highlightOption = () => {
+        if (!dropdown) return;
+        dropdown.querySelectorAll('.ac-opt').forEach((opt, idx) => {
+            if (idx === activeIdx) {
+                opt.className = 'ac-opt px-3 py-1.5 cursor-pointer flex items-center justify-between gap-2 border-b border-gray-100 last:border-0 bg-gray-200/80 text-gray-900 font-semibold';
+                opt.scrollIntoView({ block: 'nearest' });
+            } else {
+                opt.className = 'ac-opt px-3 py-1.5 cursor-pointer flex items-center justify-between gap-2 border-b border-gray-100 last:border-0 text-gray-700 hover:bg-gray-100';
+            }
+        });
+    };
+
+    inputEl.addEventListener('focus', () => {
+        inputEl.select();
+        renderDropdown();
+    });
+    inputEl.addEventListener('input', renderDropdown);
+    inputEl.addEventListener('blur', () => setTimeout(closeDropdown, 140));
+
+    inputEl.addEventListener('keydown', (e) => {
+        if (!dropdown || !currentMatches.length) return;
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            activeIdx = (activeIdx + 1) % currentMatches.length;
+            highlightOption();
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            activeIdx = (activeIdx - 1 + currentMatches.length) % currentMatches.length;
+            highlightOption();
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            selectItem(currentMatches[activeIdx]);
+        } else if (e.key === 'Escape') {
+            closeDropdown();
+        }
+    });
+}

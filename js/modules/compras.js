@@ -1,7 +1,8 @@
 import { supabase } from '../config/supabase.js';
 import {
     formatMoney, formatQty, PLACEHOLDER_IMG, Icons, statusBadge, pipelineBar,
-    openImageModal, openPrintableReport, downloadExcelTemplate, parseSpreadsheetFile, normalizeDateStr, sortByProductFamily
+    openImageModal, openPrintableReport, downloadExcelTemplate, parseSpreadsheetFile,
+    normalizeDateStr, sortByProductFamily, attachProductAutocomplete
 } from '../core/utils.js';
 import { navigateTo } from '../core/router.js';
 
@@ -491,25 +492,27 @@ export const ComprasModule = {
             </div>
         `;
 
-        const renderLines = () => {
+        const renderLines = (focusIdx = null) => {
             const tbody = document.getElementById('oc-lines');
             tbody.innerHTML = lineas.map((l, idx) => {
                 const sub = l.cantidad * l.costo_unitario;
+                const displayText = l.producto_id ? `[${l.codigo}] ${l.descripcion}` : '';
+
                 return `
                     <tr class="hover:bg-gray-50">
                         <td class="py-2 px-2">
                             <img src="${l.imagen_url || PLACEHOLDER_IMG}" class="w-8 h-8 rounded object-cover border border-gray-200 cursor-pointer zoom-img"
-                                 data-url="${l.imagen_url || PLACEHOLDER_IMG}" data-title="[${l.codigo}] ${l.descripcion}">
+                                 data-url="${l.imagen_url || PLACEHOLDER_IMG}" data-title="${displayText}">
                         </td>
                         <td class="py-2 px-2">
                             ${isEditable ? `
-                                <select data-idx="${idx}" class="sel-prod-line w-full bg-transparent outline-none text-[#44160D] font-semibold">
-                                    <option value="">Seleccionar producto...</option>
-                                    ${this.productosCache.map(p => `
-                                        <option value="${p.id}" ${p.id === l.producto_id ? 'selected' : ''}>[${p.codigo}] ${p.descripcion}</option>
-                                    `).join('')}
-                                </select>
-                            ` : `<span class="text-[#44160D] font-semibold">[${l.codigo}] ${l.descripcion}</span>`}
+                                <div class="relative flex items-center">
+                                    <input type="text" data-idx="${idx}" value="${displayText}" placeholder="Buscar un producto..."
+                                        autocomplete="off"
+                                        class="oc-ac-prod sheet-input w-full pr-6 text-[#44160D] font-semibold placeholder:font-normal placeholder:text-gray-400">
+                                    <span class="pointer-events-none absolute right-1.5 text-[10px] text-gray-400">▼</span>
+                                </div>
+                            ` : `<span class="text-[#44160D] font-semibold">${displayText}</span>`}
                         </td>
                         <td class="py-2 px-2 text-right">
                             ${isEditable ? `<input type="number" min="1" step="1" value="${l.cantidad}" data-idx="${idx}" class="inp-cant-line w-24 text-right sheet-input font-medium">` : formatQty(l.cantidad)}
@@ -539,23 +542,21 @@ export const ComprasModule = {
             });
 
             if (isEditable) {
-                document.querySelectorAll('.sel-prod-line').forEach(sel => {
-                    sel.onchange = () => {
-                        const p = this.productosCache.find(x => x.id === sel.value);
-                        const idx = parseInt(sel.dataset.idx);
-                        if (p) {
-                            lineas[idx] = {
-                                producto_id: p.id,
-                                codigo: p.codigo,
-                                descripcion: p.descripcion,
-                                imagen_url: p.imagen_url,
-                                stock_general: p.stock_general,
-                                cantidad: lineas[idx].cantidad || 1,
-                                costo_unitario: parseFloat(p.costo_promedio) || 0
-                            };
-                            renderLines();
-                        }
-                    };
+                document.querySelectorAll('.oc-ac-prod').forEach(inp => {
+                    const idx = parseInt(inp.dataset.idx);
+                    attachProductAutocomplete(inp, this.productosCache, (p) => {
+                        lineas[idx] = {
+                            producto_id: p.id,
+                            codigo: p.codigo,
+                            descripcion: p.descripcion,
+                            imagen_url: p.imagen_url,
+                            stock_general: p.stock_general,
+                            cantidad: lineas[idx].cantidad || 1,
+                            costo_unitario: parseFloat(p.costo_promedio) || 0
+                        };
+                        renderLines();
+                    });
+                    if (focusIdx === idx) inp.focus();
                 });
 
                 document.querySelectorAll('.inp-cant-line').forEach(inp => {
@@ -581,16 +582,15 @@ export const ComprasModule = {
             }
         };
 
-        if (!compraId && lineas.length === 0 && this.productosCache.length > 0) {
-            const first = this.productosCache[0];
+        if (!compraId && lineas.length === 0) {
             lineas.push({
-                producto_id: first.id,
-                codigo: first.codigo,
-                descripcion: first.descripcion,
-                imagen_url: first.imagen_url,
-                stock_general: first.stock_general,
+                producto_id: '',
+                codigo: '',
+                descripcion: '',
+                imagen_url: null,
+                stock_general: 0,
                 cantidad: 1,
-                costo_unitario: parseFloat(first.costo_promedio) || 0
+                costo_unitario: 0
             });
         }
 
@@ -652,7 +652,7 @@ export const ComprasModule = {
         if (isEditable) {
             document.getElementById('btn-inline-add').onclick = () => {
                 lineas.push({ producto_id: '', codigo: '', descripcion: '', imagen_url: null, stock_general: 0, cantidad: 1, costo_unitario: 0 });
-                renderLines();
+                renderLines(lineas.length - 1);
             };
 
             document.getElementById('btn-go-catalog').onclick = () => navigateTo('productos');

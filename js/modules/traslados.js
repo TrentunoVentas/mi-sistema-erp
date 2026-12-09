@@ -1,7 +1,7 @@
 import { supabase } from '../config/supabase.js';
 import {
     formatMoney, formatQty, PLACEHOLDER_IMG, Icons, statusBadge, pipelineBar,
-    openImageModal, openPrintableReport, sortByProductFamily
+    openImageModal, openPrintableReport, sortByProductFamily, attachProductAutocomplete
 } from '../core/utils.js';
 import { navigateTo } from '../core/router.js';
 
@@ -245,27 +245,28 @@ export const TrasladosModule = {
             </div>
         `;
 
-        const renderLines = () => {
+        const renderLines = (focusIdx = null) => {
             document.getElementById('tr-lines').innerHTML = lineas.map((l, idx) => {
                 const enough = l.stock_general >= l.cantidad || orden.estado === 'CONFIRMADO';
                 const costo = Number(l.costo_unitario) || 0;
                 const subtotal = (Number(l.cantidad) || 0) * costo;
+                const displayText = l.producto_id ? `[${l.codigo}] ${l.descripcion}` : '';
 
                 return `
                     <tr class="hover:bg-gray-50">
                         <td class="py-2 px-2">
                             <img src="${l.imagen_url || PLACEHOLDER_IMG}" class="w-8 h-8 rounded object-cover border border-gray-200 cursor-pointer zoom-img"
-                                 data-url="${l.imagen_url || PLACEHOLDER_IMG}" data-title="[${l.codigo}] ${l.descripcion}">
+                                 data-url="${l.imagen_url || PLACEHOLDER_IMG}" data-title="${displayText}">
                         </td>
                         <td class="py-2 px-2">
                             ${isEditable ? `
-                                <select data-idx="${idx}" class="tr-sel-prod w-full bg-transparent outline-none text-[#44160D] font-semibold">
-                                    <option value="">Seleccionar producto...</option>
-                                    ${this.productosCache.map(p => `
-                                        <option value="${p.id}" ${p.id === l.producto_id ? 'selected' : ''}>[${p.codigo}] ${p.descripcion}</option>
-                                    `).join('')}
-                                </select>
-                            ` : `<span class="text-[#44160D] font-semibold">[${l.codigo}] ${l.descripcion}</span>`}
+                                <div class="relative flex items-center">
+                                    <input type="text" data-idx="${idx}" value="${displayText}" placeholder="Buscar un producto..."
+                                        autocomplete="off"
+                                        class="tr-ac-prod sheet-input w-full pr-6 text-[#44160D] font-semibold placeholder:font-normal placeholder:text-gray-400">
+                                    <span class="pointer-events-none absolute right-1.5 text-[10px] text-gray-400">▼</span>
+                                </div>
+                            ` : `<span class="text-[#44160D] font-semibold">${displayText}</span>`}
                         </td>
                         <td class="py-2 px-2 text-right text-gray-600">${formatQty(l.stock_general)}</td>
                         <td class="py-2 px-2 text-center">${enough ? Icons.stockOk : Icons.stockLow}</td>
@@ -293,23 +294,21 @@ export const TrasladosModule = {
             });
 
             if (isEditable) {
-                document.querySelectorAll('.tr-sel-prod').forEach(sel => {
-                    sel.onchange = () => {
-                        const p = this.productosCache.find(x => x.id === sel.value);
-                        const idx = parseInt(sel.dataset.idx);
-                        if (p) {
-                            lineas[idx] = {
-                                producto_id: p.id,
-                                codigo: p.codigo,
-                                descripcion: p.descripcion,
-                                imagen_url: p.imagen_url,
-                                stock_general: p.stock_general,
-                                costo_unitario: Number(p.costo_promedio) || 0,
-                                cantidad: lineas[idx].cantidad || 1
-                            };
-                            renderLines();
-                        }
-                    };
+                document.querySelectorAll('.tr-ac-prod').forEach(inp => {
+                    const idx = parseInt(inp.dataset.idx);
+                    attachProductAutocomplete(inp, this.productosCache, (p) => {
+                        lineas[idx] = {
+                            producto_id: p.id,
+                            codigo: p.codigo,
+                            descripcion: p.descripcion,
+                            imagen_url: p.imagen_url,
+                            stock_general: p.stock_general,
+                            costo_unitario: Number(p.costo_promedio) || 0,
+                            cantidad: lineas[idx].cantidad || 1
+                        };
+                        renderLines();
+                    });
+                    if (focusIdx === idx) inp.focus();
                 });
 
                 document.querySelectorAll('.tr-inp-cant').forEach(inp => {
@@ -415,7 +414,7 @@ export const TrasladosModule = {
         if (isEditable) {
             document.getElementById('btn-tr-add-line').onclick = () => {
                 lineas.push({ producto_id: '', codigo: '', descripcion: '', imagen_url: null, stock_general: 0, costo_unitario: 0, cantidad: 1 });
-                renderLines();
+                renderLines(lineas.length - 1);
             };
 
             const persistTr = async () => {
