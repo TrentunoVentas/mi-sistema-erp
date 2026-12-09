@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Estilo Carpintero — Control de Operaciones</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #F3F4F6;
+            color: #1F2937;
+        }
+        .sheet-input {
+            background: transparent;
+            border: none;
+            border-bottom: 1px solid transparent;
+            padding: 2px 4px;
+            outline: none;
+            transition: border-color 0.15s;
+        }
+        .sheet-input:hover:not(:disabled),
+        .sheet-input:focus:not(:disabled) {
+            border-bottom-color: #44160D;
+            background-color: #FFFBEB;
+        }
+        .sheet-input:disabled {
+            opacity: 0.85;
+            cursor: default;
+        }
+        .step-arrow {
+            padding: 5px 14px;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+    <!-- Barra Superior -->
+    <header class="bg-[#44160D] text-white h-14 px-4 flex items-center justify-between shadow-sm shrink-0">
+        <div class="flex items-center gap-6">
+            <div id="brand-header-logo" class="cursor-pointer py-1 flex items-center" title="Ir al Catálogo"></div>
+            <nav id="main-nav" class="flex items-center gap-1 text-xs font-medium"></nav>
+        </div>
+        <div class="flex items-center gap-2 text-xs text-[#D69C52]">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span class="hidden sm:inline">En línea</span>
+        </div>
+    </header>
+
+    <main id="app-container" class="flex-1 flex flex-col"></main>
+
+    <!-- Visor de Imagen -->
+    <div id="image-modal" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+         onclick="if(event.target === this) this.classList.add('hidden')">
+        <div class="bg-white rounded-md max-w-md w-full overflow-hidden shadow-xl border border-gray-300">
+            <div class="bg-[#44160D] text-white px-3.5 py-2 flex justify-between items-center">
+                <span id="modal-img-title" class="text-xs font-bold truncate"></span>
+                <button onclick="document.getElementById('image-modal').classList.add('hidden')"
+                        class="text-[#D69C52] hover:text-white font-bold ml-3">✕</button>
+            </div>
+            <div class="p-4 bg-white flex items-center justify-center">
+                <img id="modal-img-src" src="" class="max-h-[60vh] object-contain rounded">
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { registerRoute, initRouter, navigateTo } from './js/core/router.js';
+        import { getBrandLogoSVG } from './js/core/utils.js';
+        import { ComprasModule } from './js/modules/compras.js';
+        import { TrasladosModule } from './js/modules/traslados.js';
+        import { InventarioModule } from './js/modules/inventario.js';
+        import { ProductosModule } from './js/modules/productos.js';
+
+        const logoEl = document.getElementById('brand-header-logo');
+        if (logoEl) {
+            logoEl.innerHTML = getBrandLogoSVG({ darkBg: true, width: 118 });
+            logoEl.onclick = () => navigateTo('productos');
+        }
+
+        registerRoute(ComprasModule);
+        registerRoute(TrasladosModule);
+        registerRoute(InventarioModule);
+        registerRoute(ProductosModule);
+
+        initRouter('compras');
+    </script>
+</body>
+</html>
