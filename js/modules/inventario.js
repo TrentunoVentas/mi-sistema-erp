@@ -1,287 +1,265 @@
 import { supabase } from '../config/supabase.js';
-import { formatMoney, formatQty, PLACEHOLDER_IMG, Icons, openImageModal, openPrintableReport, sortByProductFamily } from '../core/utils.js';
+import {
+    formatMoney, formatQty, PLACEHOLDER_IMG, Icons,
+    openImageModal, openPrintableReport, downloadExcelTemplate, sortByProductFamily
+} from '../core/utils.js';
 import { navigateTo } from '../core/router.js';
 
-export const InventarioModule = {
-    id: 'inventario',
+export const ExistenciasModule = {
+    id: 'existencias',
     label: 'Existencias',
 
     async render(container) {
-        const [{ data: prods }, { data: trs }, { data: ocsTransit }] = await Promise.all([
-            supabase.from('productos').select('*').order('codigo'),
-            supabase
-                .from('traslados_detalle')
-                .select('producto_id, cantidad, traslados!inner(estado)')
-                .eq('traslados.estado', 'CONFIRMADO'),
-            supabase
-                .from('compras_detalle')
-                .select('producto_id, cantidad, compras!inner(estado, fecha_eta)')
-                .eq('compras.estado', 'POR_LLEGAR')
+        const [{ data: prods, error }, { data: incomingRows }] = await Promise.all([
+            supabase.from('productos').select('*'),
+            supabase.from('compras_detalle').select('producto_id, cantidad, compras!inner(estado)').eq('compras.estado', 'POR_LLEGAR')
         ]);
 
-        const tiendaMap = new Map();
-        (trs || []).forEach(r => {
-            tiendaMap.set(r.producto_id, (tiendaMap.get(r.producto_id) || 0) + (Number(r.cantidad) || 0));
+        if (error) return alert(error.message);
+
+        const incomingMap = new Map();
+        (incomingRows || []).forEach(r => {
+            incomingMap.set(r.producto_id, (incomingMap.get(r.producto_id) || 0) + (Number(r.cantidad) || 0));
         });
 
-        const transitMap = new Map();
-        (ocsTransit || []).forEach(r => {
-            transitMap.set(r.producto_id, (transitMap.get(r.producto_id) || 0) + (Number(r.cantidad) || 0));
-        });
+        const list = sortByProductFamily((prods || []).map(p => ({
+            ...p,
+            categoria: (p.categoria && p.categoria.trim()) ? p.categoria.trim() : 'General',
+            en_camino: incomingMap.get(p.id) || 0
+        })));
 
-        const rows = sortByProductFamily(prods || []).map(p => {
-            const gen = Number(p.stock_general) || 0;
-            const tie = tiendaMap.get(p.id) || 0;
-            const porLlegar = transitMap.get(p.id) || 0;
-            const costo = Number(p.costo_promedio) || 0;
-            return {
-                ...p,
-                stock_general: gen,
-                stock_tienda: tie,
-                por_llegar: porLlegar,
-                total_fisico: gen + tie,
-                val_general: gen * costo,
-                val_tienda: tie * costo,
-                val_total: (gen + tie) * costo
-            };
-        });
-
-        let activeTab = 'GENERAL';
+        const categories = Array.from(new Set(list.map(p => p.categoria))).sort((a, b) => a.localeCompare(b));
 
         container.innerHTML = `
-            <div class="bg-white border-b border-gray-300 px-5 py-2.5 flex flex-wrap items-center justify-between gap-4">
-                <div class="flex items-center gap-2 flex-wrap">
-                    <span class="text-sm font-bold text-[#44160D] mr-2">Existencias por Almacén</span>
-                    <button data-tab="GENERAL" class="inv-tab bg-[#44160D] text-white px-3 py-1 rounded text-xs font-semibold">
-                        Almacén General
-                    </button>
-                    <button data-tab="TIENDA" class="inv-tab bg-gray-100 text-gray-700 hover:bg-gray-200 px-3 py-1 rounded text-xs font-semibold">
-                        Almacén Tienda
-                    </button>
-                    <button data-tab="CONSOLIDADO" class="inv-tab bg-gray-100 text-gray-700 hover:bg-gray-200 px-3 py-1 rounded text-xs font-semibold">
-                        Consolidado Total
-                    </button>
+            <div class="bg-white border-b border-gray-300 px-3 md:px-5 py-2.5 flex flex-col gap-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs md:text-sm font-bold text-gray-800">Reporte de Existencias Valorizado</span>
+
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <button id="btn-export-xlsx-stock" class="inline-flex items-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 md:px-3 py-1.5 rounded text-xs font-semibold">
+                            ${Icons.download} <span class="hidden sm:inline">Exportar</span> Excel
+                        </button>
+                        <button id="btn-print-stock" class="inline-flex items-center gap-1.5 bg-[#44160D] hover:bg-[#2B0D07] text-white px-2.5 md:px-3 py-1.5 rounded text-xs font-semibold">
+                            ${Icons.report} <span class="hidden sm:inline">Imprimir</span> PDF
+                        </button>
+                    </div>
                 </div>
 
-                <div class="flex items-center gap-2.5">
-                    <button id="btn-report-inv" class="inline-flex items-center gap-1.5 bg-[#44160D] hover:bg-[#2B0D07] text-white px-3 py-1.5 rounded text-xs font-semibold">
-                        ${Icons.report} Descargar Reporte
-                    </button>
-                    <div class="relative w-64">
-                        <span class="absolute left-2.5 top-2">${Icons.search}</span>
-                        <input id="inv-filter" type="text" placeholder="Filtrar código o producto..."
-                            class="w-full pl-8 pr-3 py-1 border border-gray-300 rounded text-xs focus:border-[#44160D] outline-none">
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <div class="relative sm:col-span-6">
+                        <span class="absolute left-2.5 top-2.5">${Icons.search}</span>
+                        <input id="stock-filter" type="text" placeholder="Filtrar por código, producto o categoría..."
+                            class="w-full pl-8 pr-3 py-1.5 border border-gray-300 rounded text-xs focus:border-[#44160D] outline-none">
+                    </div>
+                    <div class="sm:col-span-3">
+                        <select id="stock-cat-filter" class="w-full px-2.5 py-1.5 border border-gray-300 rounded text-xs bg-white text-gray-700 focus:border-[#44160D] outline-none">
+                            <option value="ALL">Todas las categorías</option>
+                            ${categories.map(c => `<option value="${c}">${c}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="sm:col-span-3">
+                        <select id="stock-mode-filter" class="w-full px-2.5 py-1.5 border border-gray-300 rounded text-xs bg-white text-gray-700 focus:border-[#44160D] outline-none">
+                            <option value="ALL">Todos los artículos</option>
+                            <option value="IN_STOCK">Con existencia (> 0)</option>
+                            <option value="INCOMING">Con mercancía en camino</option>
+                            <option value="ZERO">Agotados (0 und)</option>
+                        </select>
                     </div>
                 </div>
             </div>
 
-            <div class="bg-white border-b border-gray-200 px-5 py-2 flex flex-wrap items-center gap-6 text-xs" id="inv-kpis"></div>
-
             <div class="bg-white flex-1 overflow-x-auto">
                 <table class="w-full text-left border-collapse text-xs">
-                    <thead id="inv-thead"></thead>
-                    <tbody id="inv-tbody" class="divide-y divide-gray-200"></tbody>
+                    <thead>
+                        <tr class="border-b border-gray-300 text-gray-600 font-bold bg-gray-50/70">
+                            <th class="py-2.5 px-3 w-12">Foto</th>
+                            <th class="py-2.5 px-3">Código</th>
+                            <th class="py-2.5 px-3">Producto</th>
+                            <th class="py-2.5 px-3 hidden lg:table-cell">Categoría</th>
+                            <th class="py-2.5 px-3 text-right">General</th>
+                            <th class="py-2.5 px-3 text-right">Tienda</th>
+                            <th class="py-2.5 px-3 text-right">A la mano</th>
+                            <th class="py-2.5 px-3 text-right text-sky-800">En camino</th>
+                            <th class="py-2.5 px-3 text-right hidden md:table-cell">Costo Prom.</th>
+                            <th class="py-2.5 px-3 text-right">Valorizado</th>
+                        </tr>
+                    </thead>
+                    <tbody id="stock-tbody" class="divide-y divide-gray-200"></tbody>
+                    <tfoot id="stock-tfoot" class="border-t-2 border-gray-400 bg-gray-100 font-bold text-gray-900"></tfoot>
                 </table>
             </div>
         `;
 
-        const renderTable = () => {
-            const q = document.getElementById('inv-filter').value.toLowerCase();
-            const filtered = rows.filter(r => r.codigo.toLowerCase().includes(q) || r.descripcion.toLowerCase().includes(q));
+        let currentFiltered = list;
 
-            const sumUndGen = filtered.reduce((a, r) => a + r.stock_general, 0);
-            const sumUndTie = filtered.reduce((a, r) => a + r.stock_tienda, 0);
-            const sumTransit = filtered.reduce((a, r) => a + r.por_llegar, 0);
-            const sumValGen = filtered.reduce((a, r) => a + r.val_general, 0);
-            const sumValTie = filtered.reduce((a, r) => a + r.val_tienda, 0);
+        const draw = () => {
+            const q = document.getElementById('stock-filter').value.trim().toLowerCase();
+            const cat = document.getElementById('stock-cat-filter').value;
+            const mode = document.getElementById('stock-mode-filter').value;
 
-            document.getElementById('inv-kpis').innerHTML = `
-                <div><span class="text-gray-500">Artículos:</span> <strong>${filtered.length}</strong></div>
-                <div><span class="text-gray-500">Und. General:</span> <strong class="text-[#44160D]">${formatQty(sumUndGen)}</strong></div>
-                <div><span class="text-gray-500">Por Llegar (ETA):</span> <strong class="text-sky-700">+${formatQty(sumTransit)}</strong></div>
-                <div><span class="text-gray-500">Und. Tienda:</span> <strong class="text-emerald-700">${formatQty(sumUndTie)}</strong></div>
-                <div><span class="text-gray-500">Valorizado General:</span> <strong>${formatMoney(sumValGen)}</strong></div>
-                <div><span class="text-gray-500">Valorizado Tienda:</span> <strong>${formatMoney(sumValTie)}</strong></div>
+            currentFiltered = list.filter(p => {
+                const total = (Number(p.stock_general) || 0) + (Number(p.stock_tienda) || 0);
+                const matchQ = !q || p.codigo.toLowerCase().includes(q) || p.descripcion.toLowerCase().includes(q) || p.categoria.toLowerCase().includes(q);
+                const matchCat = cat === 'ALL' || p.categoria === cat;
+                const matchMode =
+                    mode === 'ALL' ||
+                    (mode === 'IN_STOCK' && total > 0) ||
+                    (mode === 'INCOMING' && p.en_camino > 0) ||
+                    (mode === 'ZERO' && total <= 0);
+                return matchQ && matchCat && matchMode;
+            });
+
+            let sumGen = 0, sumTnd = 0, sumTot = 0, sumCamino = 0, sumVal = 0;
+
+            document.getElementById('stock-tbody').innerHTML = currentFiltered.map(p => {
+                const gen = Number(p.stock_general) || 0;
+                const tnd = Number(p.stock_tienda) || 0;
+                const tot = gen + tnd;
+                const camino = Number(p.en_camino) || 0;
+                const cost = Number(p.costo_promedio) || 0;
+                const val = tot * cost;
+
+                sumGen += gen;
+                sumTnd += tnd;
+                sumTot += tot;
+                sumCamino += camino;
+                sumVal += val;
+
+                return `
+                    <tr class="hover:bg-amber-50/40">
+                        <td class="py-2 px-3">
+                            <img src="${p.imagen_url || PLACEHOLDER_IMG}" class="w-8 h-8 rounded object-cover border border-gray-200 cursor-pointer zoom-img"
+                                 data-url="${p.imagen_url || PLACEHOLDER_IMG}" data-title="[${p.codigo}] ${p.descripcion}">
+                        </td>
+                        <td class="py-2 px-3 font-mono font-bold text-[#44160D] whitespace-nowrap">${p.codigo}</td>
+                        <td class="py-2 px-3 font-medium">
+                            <button class="go-prod text-left hover:underline text-gray-900" data-id="${p.id}">${p.descripcion}</button>
+                            <span class="lg:hidden block text-[10px] text-gray-500">${p.categoria}</span>
+                        </td>
+                        <td class="py-2 px-3 hidden lg:table-cell text-gray-600">${p.categoria}</td>
+                        <td class="py-2 px-3 text-right">${formatQty(gen)}</td>
+                        <td class="py-2 px-3 text-right font-semibold text-[#44160D]">${formatQty(tnd)}</td>
+                        <td class="py-2 px-3 text-right font-bold">${formatQty(tot)}</td>
+                        <td class="py-2 px-3 text-right font-bold ${camino > 0 ? 'text-sky-700' : 'text-gray-400'}">
+                            ${camino > 0 ? `+${formatQty(camino)}` : '0,00'}
+                        </td>
+                        <td class="py-2 px-3 text-right text-gray-600 hidden md:table-cell">${formatMoney(cost)}</td>
+                        <td class="py-2 px-3 text-right font-bold text-gray-900 whitespace-nowrap">${formatMoney(val)}</td>
+                    </tr>
+                `;
+            }).join('') || `<tr><td colspan="10" class="py-10 text-center text-gray-400">Sin productos en esta vista.</td></tr>`;
+
+            document.getElementById('stock-tfoot').innerHTML = `
+                <tr>
+                    <td colspan="3" class="py-2.5 px-3 text-right">TOTALES:</td>
+                    <td class="hidden lg:table-cell"></td>
+                    <td class="py-2.5 px-3 text-right">${formatQty(sumGen)}</td>
+                    <td class="py-2.5 px-3 text-right text-[#44160D]">${formatQty(sumTnd)}</td>
+                    <td class="py-2.5 px-3 text-right">${formatQty(sumTot)}</td>
+                    <td class="py-2.5 px-3 text-right text-sky-700">+${formatQty(sumCamino)}</td>
+                    <td class="hidden md:table-cell"></td>
+                    <td class="py-2.5 px-3 text-right text-[#44160D] whitespace-nowrap">${formatMoney(sumVal)}</td>
+                </tr>
             `;
 
-            const thead = document.getElementById('inv-thead');
-            const tbody = document.getElementById('inv-tbody');
-
-            if (activeTab === 'CONSOLIDADO') {
-                thead.innerHTML = `
-                    <tr class="border-b border-gray-300 text-gray-600 font-bold bg-gray-50/70">
-                        <th class="py-2.5 px-4 w-12">Foto</th>
-                        <th class="py-2.5 px-3">Código SKU</th>
-                        <th class="py-2.5 px-3">Descripción</th>
-                        <th class="py-2.5 px-3 text-right">Costo Unit.</th>
-                        <th class="py-2.5 px-3 text-right">Por Llegar</th>
-                        <th class="py-2.5 px-3 text-right">Almacén General</th>
-                        <th class="py-2.5 px-3 text-right">Almacén Tienda</th>
-                        <th class="py-2.5 px-3 text-right">Total Físico</th>
-                        <th class="py-2.5 px-4 text-right">Valorizado Total</th>
-                    </tr>
-                `;
-                tbody.innerHTML = filtered.map(r => `
-                    <tr class="hover:bg-amber-50/40">
-                        <td class="py-2 px-4">
-                            <img src="${r.imagen_url || PLACEHOLDER_IMG}" class="w-8 h-8 rounded object-cover border border-gray-200 cursor-pointer zoom-inv"
-                                 data-url="${r.imagen_url || PLACEHOLDER_IMG}" data-title="[${r.codigo}] ${r.descripcion}">
-                        </td>
-                        <td class="py-2 px-3">
-                            <button data-id="${r.id}" class="open-kardex font-mono font-bold text-[#44160D] hover:underline">${r.codigo}</button>
-                        </td>
-                        <td class="py-2 px-3">
-                            <button data-id="${r.id}" class="open-kardex text-left font-medium text-gray-900 hover:underline">${r.descripcion}</button>
-                        </td>
-                        <td class="py-2 px-3 text-right text-gray-600">${formatMoney(r.costo_promedio)}</td>
-                        <td class="py-2 px-3 text-right font-semibold text-sky-700">${r.por_llegar > 0 ? `+${formatQty(r.por_llegar)}` : '—'}</td>
-                        <td class="py-2 px-3 text-right font-semibold text-[#44160D]">${formatQty(r.stock_general)}</td>
-                        <td class="py-2 px-3 text-right font-semibold text-emerald-700">${formatQty(r.stock_tienda)}</td>
-                        <td class="py-2 px-3 text-right font-extrabold text-gray-900">${formatQty(r.total_fisico)}</td>
-                        <td class="py-2 px-4 text-right font-bold text-gray-900">${formatMoney(r.val_total)}</td>
-                    </tr>
-                `).join('');
-            } else {
-                const isGen = activeTab === 'GENERAL';
-                thead.innerHTML = `
-                    <tr class="border-b border-gray-300 text-gray-600 font-bold bg-gray-50/70">
-                        <th class="py-2.5 px-4 w-12">Foto</th>
-                        <th class="py-2.5 px-3">Código SKU</th>
-                        <th class="py-2.5 px-3">Descripción</th>
-                        <th class="py-2.5 px-3 text-right">Costo Unit.</th>
-                        ${isGen ? `<th class="py-2.5 px-3 text-right">Por Llegar</th>` : ''}
-                        <th class="py-2.5 px-3 text-right">Existencia (${isGen ? 'General' : 'Tienda'})</th>
-                        <th class="py-2.5 px-4 text-right">Valorizado</th>
-                    </tr>
-                `;
-                tbody.innerHTML = filtered.map(r => {
-                    const qty = isGen ? r.stock_general : r.stock_tienda;
-                    const val = isGen ? r.val_general : r.val_tienda;
-                    return `
-                        <tr class="hover:bg-amber-50/40">
-                            <td class="py-2 px-4">
-                                <img src="${r.imagen_url || PLACEHOLDER_IMG}" class="w-8 h-8 rounded object-cover border border-gray-200 cursor-pointer zoom-inv"
-                                     data-url="${r.imagen_url || PLACEHOLDER_IMG}" data-title="[${r.codigo}] ${r.descripcion}">
-                            </td>
-                            <td class="py-2 px-3">
-                                <button data-id="${r.id}" class="open-kardex font-mono font-bold text-[#44160D] hover:underline">${r.codigo}</button>
-                            </td>
-                            <td class="py-2 px-3">
-                                <button data-id="${r.id}" class="open-kardex text-left font-medium text-gray-900 hover:underline">${r.descripcion}</button>
-                            </td>
-                            <td class="py-2 px-3 text-right text-gray-600">${formatMoney(r.costo_promedio)}</td>
-                            ${isGen ? `<td class="py-2 px-3 text-right font-semibold text-sky-700">${r.por_llegar > 0 ? `+${formatQty(r.por_llegar)}` : '—'}</td>` : ''}
-                            <td class="py-2 px-3 text-right font-extrabold ${qty > 0 ? 'text-gray-900' : 'text-[#B11917]'}">${formatQty(qty)}</td>
-                            <td class="py-2 px-4 text-right font-bold text-gray-900">${formatMoney(val)}</td>
-                        </tr>
-                    `;
-                }).join('');
-            }
-
-            document.querySelectorAll('.zoom-inv').forEach(img => {
+            document.querySelectorAll('.zoom-img').forEach(img => {
                 img.onclick = () => openImageModal(img.dataset.url, img.dataset.title);
             });
-            document.querySelectorAll('.open-kardex').forEach(btn => {
+            document.querySelectorAll('.go-prod').forEach(btn => {
                 btn.onclick = () => navigateTo('productos', btn.dataset.id);
             });
         };
 
-        renderTable();
+        draw();
 
-        document.querySelectorAll('.inv-tab').forEach(tab => {
-            tab.onclick = () => {
-                activeTab = tab.dataset.tab;
-                document.querySelectorAll('.inv-tab').forEach(t => {
-                    t.className = 'inv-tab bg-gray-100 text-gray-700 hover:bg-gray-200 px-3 py-1 rounded text-xs font-semibold';
-                });
-                tab.className = 'inv-tab bg-[#44160D] text-white px-3 py-1 rounded text-xs font-semibold';
-                renderTable();
-            };
-        });
+        document.getElementById('stock-filter').oninput = draw;
+        document.getElementById('stock-cat-filter').onchange = draw;
+        document.getElementById('stock-mode-filter').onchange = draw;
 
-        document.getElementById('inv-filter').oninput = renderTable;
+        document.getElementById('btn-export-xlsx-stock').onclick = () => {
+            const rows = currentFiltered.map(p => {
+                const gen = Number(p.stock_general) || 0;
+                const tnd = Number(p.stock_tienda) || 0;
+                const tot = gen + tnd;
+                const camino = Number(p.en_camino) || 0;
+                const cost = Number(p.costo_promedio) || 0;
+                return {
+                    Codigo: p.codigo,
+                    Descripcion: p.descripcion,
+                    Categoria: p.categoria,
+                    Almacen_General: gen,
+                    Almacen_Tienda: tnd,
+                    Total_A_La_Mano: tot,
+                    En_Camino_ETA: camino,
+                    Costo_Promedio: cost,
+                    Valor_Inventario: Number((tot * cost).toFixed(2))
+                };
+            });
+            downloadExcelTemplate(`Existencias_EstiloCarpintero_${new Date().toISOString().slice(0, 10)}.xlsx`, 'Existencias', rows);
+        };
 
-        document.getElementById('btn-report-inv').onclick = () => {
-            const q = document.getElementById('inv-filter').value.toLowerCase();
-            const filtered = rows.filter(r => r.codigo.toLowerCase().includes(q) || r.descripcion.toLowerCase().includes(q));
-            const todayCode = 'INV-' + new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        document.getElementById('btn-print-stock').onclick = () => {
+            const today = new Date().toISOString().slice(0, 10);
+            let sumGen = 0, sumTnd = 0, sumTot = 0, sumCamino = 0, sumVal = 0;
 
-            if (activeTab === 'CONSOLIDADO') {
-                const totUnd = filtered.reduce((a, r) => a + r.total_fisico, 0);
-                const totVal = filtered.reduce((a, r) => a + r.val_total, 0);
-                openPrintableReport({
-                    title: 'Reporte Consolidado de Existencias',
-                    docCode: todayCode,
-                    subtitle: 'Almacén General + Almacén Tienda',
-                    metaPairs: [
-                        { label: 'Ubicación', value: 'Consolidado (General + Tienda)' },
-                        { label: 'Total Artículos', value: `${filtered.length} SKU` },
-                        { label: 'Unidades Físicas Totales', value: formatQty(totUnd) },
-                        { label: 'Valorizado Total', value: formatMoney(totVal) }
-                    ],
-                    tableHeaders: [
-                        '<th style="width:36px;">Foto</th>',
-                        '<th>Código SKU</th>',
-                        '<th>Descripción</th>',
-                        '<th class="text-right">Costo</th>',
-                        '<th class="text-right">Por Llegar</th>',
-                        '<th class="text-right">General</th>',
-                        '<th class="text-right">Tienda</th>',
-                        '<th class="text-right">Total</th>',
-                        '<th class="text-right">Valorizado</th>'
-                    ],
-                    tableRows: filtered.map(r => `
-                        <tr>
-                            <td><img src="${r.imagen_url || PLACEHOLDER_IMG}" class="prod-img"></td>
-                            <td class="mono">${r.codigo}</td>
-                            <td>${r.descripcion}</td>
-                            <td class="text-right">${formatMoney(r.costo_promedio)}</td>
-                            <td class="text-right">${r.por_llegar > 0 ? `+${formatQty(r.por_llegar)}` : '—'}</td>
-                            <td class="text-right">${formatQty(r.stock_general)}</td>
-                            <td class="text-right">${formatQty(r.stock_tienda)}</td>
-                            <td class="text-right bold">${formatQty(r.total_fisico)}</td>
-                            <td class="text-right bold">${formatMoney(r.val_total)}</td>
-                        </tr>
-                    `)
-                });
-            } else {
-                const isGen = activeTab === 'GENERAL';
-                const totUnd = filtered.reduce((a, r) => a + (isGen ? r.stock_general : r.stock_tienda), 0);
-                const totVal = filtered.reduce((a, r) => a + (isGen ? r.val_general : r.val_tienda), 0);
-                openPrintableReport({
-                    title: `Reporte de Existencias — ${isGen ? 'Almacén General' : 'Almacén Tienda'}`,
-                    docCode: todayCode,
-                    subtitle: 'Inventario físico disponible y valorizado',
-                    metaPairs: [
-                        { label: 'Ubicación', value: isGen ? 'Almacén General' : 'Almacén Tienda' },
-                        { label: 'Total Artículos', value: `${filtered.length} SKU` },
-                        { label: 'Unidades Disponibles', value: formatQty(totUnd) },
-                        { label: 'Valorizado Total', value: formatMoney(totVal) }
-                    ],
-                    tableHeaders: [
-                        '<th style="width:36px;">Foto</th>',
-                        '<th>Código SKU</th>',
-                        '<th>Descripción</th>',
-                        '<th class="text-right">Costo Unit.</th>',
-                        '<th class="text-right">Existencia</th>',
-                        '<th class="text-right">Valorizado</th>'
-                    ],
-                    tableRows: filtered.map(r => {
-                        const qty = isGen ? r.stock_general : r.stock_tienda;
-                        const val = isGen ? r.val_general : r.val_tienda;
-                        return `
-                            <tr>
-                                <td><img src="${r.imagen_url || PLACEHOLDER_IMG}" class="prod-img"></td>
-                                <td class="mono">${r.codigo}</td>
-                                <td>${r.descripcion}</td>
-                                <td class="text-right">${formatMoney(r.costo_promedio)}</td>
-                                <td class="text-right bold">${formatQty(qty)}</td>
-                                <td class="text-right bold">${formatMoney(val)}</td>
-                            </tr>
-                        `;
-                    })
-                });
-            }
+            const rowsHtml = currentFiltered.map(p => {
+                const gen = Number(p.stock_general) || 0;
+                const tnd = Number(p.stock_tienda) || 0;
+                const tot = gen + tnd;
+                const camino = Number(p.en_camino) || 0;
+                const cost = Number(p.costo_promedio) || 0;
+                const val = tot * cost;
+                sumGen += gen; sumTnd += tnd; sumTot += tot; sumCamino += camino; sumVal += val;
+
+                return `
+                    <tr>
+                        <td><img src="${p.imagen_url || PLACEHOLDER_IMG}" class="prod-img"></td>
+                        <td class="mono">${p.codigo}</td>
+                        <td>${p.descripcion} <span style="color:#666; font-size:9px;">(${p.categoria})</span></td>
+                        <td class="text-right">${formatQty(gen)}</td>
+                        <td class="text-right">${formatQty(tnd)}</td>
+                        <td class="text-right bold">${formatQty(tot)}</td>
+                        <td class="text-right" style="color:#0369A1;">${camino > 0 ? `+${formatQty(camino)}` : '0,00'}</td>
+                        <td class="text-right">${formatMoney(cost)}</td>
+                        <td class="text-right bold">${formatMoney(val)}</td>
+                    </tr>
+                `;
+            }).join('');
+
+            openPrintableReport({
+                title: 'Reporte General de Existencias Valorizado',
+                docCode: `INV-${today}`,
+                subtitle: 'Consolidado Almacén General + Almacén Tienda + En Camino',
+                metaPairs: [
+                    { label: 'Fecha de Corte', value: today },
+                    { label: 'Artículos Listados', value: `${currentFiltered.length} SKU` },
+                    { label: 'Total A la Mano', value: `${formatQty(sumTot)} und` },
+                    { label: 'Total En Camino', value: `${formatQty(sumCamino)} und` }
+                ],
+                tableHeaders: [
+                    '<th style="width:36px;">Foto</th>',
+                    '<th>SKU</th>',
+                    '<th>Descripción</th>',
+                    '<th class="text-right">General</th>',
+                    '<th class="text-right">Tienda</th>',
+                    '<th class="text-right">A la mano</th>',
+                    '<th class="text-right">En camino</th>',
+                    '<th class="text-right">Costo</th>',
+                    '<th class="text-right">Valorizado</th>'
+                ],
+                tableRows: [
+                    rowsHtml,
+                    `<tr style="background:#F5EFE6; font-weight:800;">
+                        <td colspan="3" class="text-right">TOTALES:</td>
+                        <td class="text-right">${formatQty(sumGen)}</td>
+                        <td class="text-right">${formatQty(sumTnd)}</td>
+                        <td class="text-right">${formatQty(sumTot)}</td>
+                        <td class="text-right" style="color:#0369A1;">+${formatQty(sumCamino)}</td>
+                        <td></td>
+                        <td class="text-right">${formatMoney(sumVal)}</td>
+                    </tr>`
+                ]
+            });
         };
     }
 };
