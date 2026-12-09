@@ -153,8 +153,11 @@ export const TrasladosModule = {
                         </button>
                     ` : ''}
                     ${trasladoId ? `
-                        <button id="btn-report-tr" class="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 px-3 py-1.5 rounded text-xs font-semibold">
-                            ${Icons.report} Descargar Reporte
+                        <button id="btn-report-tr-qty" class="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 px-3 py-1.5 rounded text-xs font-semibold">
+                            ${Icons.report} Reporte Cantidades
+                        </button>
+                        <button id="btn-report-tr-cost" class="inline-flex items-center gap-1.5 bg-[#FDFBF7] hover:bg-amber-50 text-[#44160D] border border-[#D69C52] px-3 py-1.5 rounded text-xs font-bold">
+                            ${Icons.report} Reporte con Costo
                         </button>
                     ` : ''}
                 </div>
@@ -334,37 +337,43 @@ export const TrasladosModule = {
             document.getElementById('btn-go-oc-origen').onclick = () => navigateTo('compras', orden.compra_origen_id);
         }
 
-        const btnReportTr = document.getElementById('btn-report-tr');
-        if (btnReportTr) {
-            btnReportTr.onclick = () => {
-                const ordered = sortByProductFamily(lineas);
-                const totalUnds = ordered.reduce((a, l) => a + (Number(l.cantidad) || 0), 0);
-                const totalValor = ordered.reduce((a, l) => a + ((Number(l.cantidad) || 0) * (Number(l.costo_unitario) || 0)), 0);
+        const generarReporteTraslado = (incluirCostos) => {
+            const ordered = sortByProductFamily(lineas);
+            const totalUnds = ordered.reduce((a, l) => a + (Number(l.cantidad) || 0), 0);
+            const totalValor = ordered.reduce((a, l) => a + ((Number(l.cantidad) || 0) * (Number(l.costo_unitario) || 0)), 0);
 
-                openPrintableReport({
-                    title: 'Guía de Traslado Interno',
-                    docCode: orden.codigo_doc,
-                    subtitle: `Estado: ${orden.estado}`,
-                    metaPairs: [
-                        { label: 'Correlativo', value: orden.codigo_doc },
-                        { label: 'Fecha de Traslado', value: orden.fecha },
-                        { label: 'Ubicación Origen', value: 'Almacén General' },
-                        { label: 'Ubicación Destino', value: 'Almacén Tienda' },
-                        { label: 'Observaciones', value: orden.nota || 'Reposición de inventario' },
-                        { label: 'Total Unidades', value: `${formatQty(totalUnds)} und` }
-                    ],
-                    tableHeaders: [
+            openPrintableReport({
+                title: incluirCostos ? 'Guía de Traslado Interno (Valorizada)' : 'Guía de Traslado Interno (Cantidades)',
+                docCode: orden.codigo_doc,
+                subtitle: `Estado: ${orden.estado}`,
+                metaPairs: [
+                    { label: 'Correlativo', value: orden.codigo_doc },
+                    { label: 'Fecha de Traslado', value: orden.fecha },
+                    { label: 'Ubicación Origen', value: 'Almacén General' },
+                    { label: 'Ubicación Destino', value: 'Almacén Tienda' },
+                    { label: 'Observaciones', value: orden.nota || 'Reposición de inventario' },
+                    { label: 'Total Unidades', value: `${formatQty(totalUnds)} und` }
+                ],
+                tableHeaders: incluirCostos
+                    ? [
                         '<th style="width:36px;">Foto</th>',
                         '<th>Código SKU</th>',
                         '<th>Descripción del Producto</th>',
                         '<th class="text-right">Cantidad</th>',
                         '<th class="text-right">Costo Unit.</th>',
                         '<th class="text-right">Valorizado</th>'
+                    ]
+                    : [
+                        '<th style="width:36px;">Foto</th>',
+                        '<th>Código SKU</th>',
+                        '<th>Descripción del Producto</th>',
+                        '<th class="text-right">Cantidad Trasladada</th>'
                     ],
-                    tableRows: ordered.map(l => {
-                        const costo = Number(l.costo_unitario) || 0;
-                        const sub = (Number(l.cantidad) || 0) * costo;
-                        return `
+                tableRows: ordered.map(l => {
+                    const costo = Number(l.costo_unitario) || 0;
+                    const sub = (Number(l.cantidad) || 0) * costo;
+                    return incluirCostos
+                        ? `
                             <tr>
                                 <td><img src="${l.imagen_url || PLACEHOLDER_IMG}" class="prod-img"></td>
                                 <td class="mono">${l.codigo}</td>
@@ -373,20 +382,35 @@ export const TrasladosModule = {
                                 <td class="text-right">${formatMoney(costo)}</td>
                                 <td class="text-right bold">${formatMoney(sub)}</td>
                             </tr>
+                        `
+                        : `
+                            <tr>
+                                <td><img src="${l.imagen_url || PLACEHOLDER_IMG}" class="prod-img"></td>
+                                <td class="mono">${l.codigo}</td>
+                                <td>${l.descripcion}</td>
+                                <td class="text-right bold">${formatQty(l.cantidad)}</td>
+                            </tr>
                         `;
-                    }),
-                    footerHtml: `
+                }),
+                footerHtml: incluirCostos
+                    ? `
                         <div style="width:250px; border:1px solid #E2D7CD; background:#FDFBF7; padding:7px 12px; border-radius:4px;">
                             <div style="display:flex; justify-content:space-between; font-size:13px; font-weight:800; color:#44160D;">
                                 <span>TOTAL VALORIZADO:</span>
                                 <span>${formatMoney(totalValor)}</span>
                             </div>
                         </div>
-                    `,
-                    showSignatures: true
-                });
-            };
-        }
+                    `
+                    : '',
+                showSignatures: true
+            });
+        };
+
+        const btnReportQty = document.getElementById('btn-report-tr-qty');
+        if (btnReportQty) btnReportQty.onclick = () => generarReporteTraslado(false);
+
+        const btnReportCost = document.getElementById('btn-report-tr-cost');
+        if (btnReportCost) btnReportCost.onclick = () => generarReporteTraslado(true);
 
         if (isEditable) {
             document.getElementById('btn-tr-add-line').onclick = () => {
