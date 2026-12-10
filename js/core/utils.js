@@ -159,10 +159,38 @@ export function pipelineBar(estado, includeTransit = false) {
     `;
 }
 
-export function openImageModal(url, title) {
-    const modal = document.getElementById('image-modal');
-    document.getElementById('image-modal-src').src = url || PLACEHOLDER_IMG;
-    document.getElementById('image-modal-title').textContent = title || 'Vista previa';
+export function openImageModal(url, title = 'Vista previa') {
+    let modal = document.getElementById('image-modal');
+
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'image-modal';
+        modal.className = 'hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4';
+        modal.innerHTML = `
+            <div class="bg-white rounded-md max-w-lg w-full overflow-hidden shadow-xl border border-gray-300">
+                <div class="bg-[#44160D] text-white px-3.5 py-2 flex justify-between items-center">
+                    <span id="modal-img-title" class="text-xs font-bold truncate"></span>
+                    <button type="button" id="close-img-modal" class="text-[#D69C52] hover:text-white font-bold ml-3">✕</button>
+                </div>
+                <div class="p-4 bg-white flex items-center justify-center">
+                    <img id="modal-img-src" src="" class="max-h-[70vh] object-contain rounded">
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+
+        modal.onclick = (e) => {
+            if (e.target === modal) modal.classList.add('hidden');
+        };
+        modal.querySelector('#close-img-modal').onclick = () => modal.classList.add('hidden');
+    }
+
+    const imgEl = modal.querySelector('#modal-img-src') || modal.querySelector('img');
+    const titleEl = modal.querySelector('#modal-img-title');
+
+    if (imgEl) imgEl.src = url || PLACEHOLDER_IMG;
+    if (titleEl) titleEl.textContent = title;
+
     modal.classList.remove('hidden');
 }
 
