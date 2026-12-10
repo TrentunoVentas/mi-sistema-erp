@@ -12,8 +12,8 @@ export const ProductosModule = {
 
     async getStockStatsMap() {
         const [{ data: comprasDet }, { data: trasladosDet }] = await Promise.all([
-            supabase.from('compras_detalle').select('producto_id, cantidad, costo_unitario, compras!inner(estado)'),
-            supabase.from('traslados_detalle').select('producto_id, cantidad, traslados!inner(estado)')
+            supabase.from('compras_detalle').select('producto_id, cantidad, costo_unitario, compras!inner(id, estado)'),
+            supabase.from('traslados_detalle').select('producto_id, cantidad, traslados!inner(id, estado)')
         ]);
 
         const map = new Map();
@@ -58,8 +58,8 @@ export const ProductosModule = {
 
         const list = sortByProductFamily((prods || []).map(p => {
             const s = statsMap.get(p.id);
-            const stockGeneral = s ? (s.comprado - s.trasladado) : (Number(p.stock_general) || 0);
-            const stockTienda = s ? s.trasladado : (Number(p.stock_tienda) || 0);
+            const stockGeneral = s ? (s.comprado - s.trasladado) : 0;
+            const stockTienda = s ? s.trasladado : 0;
             const enCamino = s ? s.enCamino : 0;
             const costoProm = (s && s.comprado > 0) ? (s.costoTotal / s.comprado) : (Number(p.costo_promedio) || 0);
 
@@ -408,8 +408,8 @@ export const ProductosModule = {
         if (productId) {
             const [{ data: prod }, { data: cDet }, { data: tDet }] = await Promise.all([
                 supabase.from('productos').select('*').eq('id', productId).single(),
-                supabase.from('compras_detalle').select('cantidad, costo_unitario, compras(id, codigo_doc, fecha, fecha_eta, estado)').eq('producto_id', productId),
-                supabase.from('traslados_detalle').select('cantidad, traslados(id, codigo_doc, fecha, estado)').eq('producto_id', productId)
+                supabase.from('compras_detalle').select('cantidad, costo_unitario, compras!inner(id, codigo_doc, fecha, fecha_eta, estado)').eq('producto_id', productId),
+                supabase.from('traslados_detalle').select('cantidad, traslados!inner(id, codigo_doc, fecha, estado)').eq('producto_id', productId)
             ]);
 
             let comprado = 0;
@@ -419,14 +419,14 @@ export const ProductosModule = {
             (cDet || []).forEach(c => {
                 const qty = Number(c.cantidad) || 0;
                 const cost = Number(c.costo_unitario) || 0;
-                if (c.compras?.estado === 'CONFIRMADO') {
+                if (c.compras.estado === 'CONFIRMADO') {
                     comprado += qty;
                     costoTotal += qty * cost;
-                } else if (c.compras?.estado === 'POR_LLEGAR') {
+                } else if (c.compras.estado === 'POR_LLEGAR') {
                     enCamino += qty;
                 }
 
-                if (c.compras && ['CONFIRMADO', 'POR_LLEGAR'].includes(c.compras.estado)) {
+                if (['CONFIRMADO', 'POR_LLEGAR'].includes(c.compras.estado)) {
                     movimientos.push({
                         fecha: c.compras.fecha,
                         doc: c.compras.codigo_doc,
@@ -441,7 +441,7 @@ export const ProductosModule = {
             });
 
             (tDet || []).forEach(t => {
-                if (t.traslados?.estado === 'CONFIRMADO') {
+                if (t.traslados.estado === 'CONFIRMADO') {
                     trasladado += Number(t.cantidad) || 0;
                     movimientos.push({
                         fecha: t.traslados.fecha,
@@ -504,7 +504,7 @@ export const ProductosModule = {
             </div>
 
             <div class="p-3 md:p-5 flex-1">
-                <div class="w-full max-w-5xl mx-auto bg-white border border-gray-300 shadow-xs rounded-xs p-4 md:p-6">
+                <div class="w-full bg-white border border-gray-300 shadow-xs rounded-xs p-4 md:p-6">
                     <div class="flex flex-col sm:flex-row justify-between items-start gap-4 mb-6">
                         <div class="flex-1 w-full">
                             <label class="block text-[11px] font-bold text-gray-500 uppercase mb-1">Nombre del producto</label>
