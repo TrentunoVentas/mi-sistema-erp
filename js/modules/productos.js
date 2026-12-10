@@ -8,7 +8,7 @@ import { navigateTo } from '../core/router.js';
 export const ProductosModule = {
     id: 'productos',
     label: 'Catálogo',
-    viewMode: 'kanban', // 'kanban' | 'list'
+    viewMode: 'kanban',
 
     async getStockStatsMap() {
         const [{ data: comprasDet }, { data: trasladosDet }] = await Promise.all([
@@ -19,7 +19,7 @@ export const ProductosModule = {
         const map = new Map();
         const ensure = (id) => {
             if (!map.has(id)) {
-                map.set(id, { comprado: 0, trasladado: 0, enCamino: 0, costoTotal: 0 });
+                map.set(id, { comprado: 0, salido: 0, enCamino: 0, costoTotal: 0 });
             }
             return map.get(id);
         };
@@ -41,7 +41,7 @@ export const ProductosModule = {
         (trasladosDet || []).forEach(r => {
             if (r.traslados?.estado === 'CONFIRMADO') {
                 const s = ensure(r.producto_id);
-                s.trasladado += Number(r.cantidad) || 0;
+                s.salido += Number(r.cantidad) || 0;
             }
         });
 
@@ -58,16 +58,18 @@ export const ProductosModule = {
 
         const list = sortByProductFamily((prods || []).map(p => {
             const s = statsMap.get(p.id);
-            const stockGeneral = s ? (s.comprado - s.trasladado) : 0;
-            const stockTienda = s ? s.trasladado : 0;
+            const comprado = s ? s.comprado : 0;
+            const salido = s ? s.salido : 0;
+            const disponible = comprado - salido;
             const enCamino = s ? s.enCamino : 0;
             const costoProm = (s && s.comprado > 0) ? (s.costoTotal / s.comprado) : (Number(p.costo_promedio) || 0);
 
             return {
                 ...p,
                 categoria: (p.categoria && p.categoria.trim()) ? p.categoria.trim() : 'General',
-                stock_general: stockGeneral,
-                stock_tienda: stockTienda,
+                comprado,
+                salido,
+                disponible,
                 en_camino: enCamino,
                 costo_promedio: costoProm
             };
@@ -186,12 +188,11 @@ export const ProductosModule = {
             const filtered = list.filter(p => {
                 const matchText = !q || p.codigo.toLowerCase().includes(q) || p.descripcion.toLowerCase().includes(q) || p.categoria.toLowerCase().includes(q);
                 const matchCat = cat === 'ALL' || p.categoria === cat;
-                const total = p.stock_general + p.stock_tienda;
                 const matchSt =
                     st === 'ALL' ||
-                    (st === 'IN_STOCK' && total > 0) ||
+                    (st === 'IN_STOCK' && p.disponible > 0) ||
                     (st === 'INCOMING' && p.en_camino > 0) ||
-                    (st === 'OUT_OF_STOCK' && total <= 0);
+                    (st === 'OUT_OF_STOCK' && p.disponible <= 0);
                 return matchText && matchCat && matchSt;
             });
 
@@ -206,46 +207,43 @@ export const ProductosModule = {
             if (this.viewMode === 'kanban') {
                 contentEl.innerHTML = `
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 md:gap-3">
-                        ${filtered.map(p => {
-                            const total = p.stock_general + p.stock_tienda;
-                            return `
-                                <div class="bg-white border border-gray-300 hover:border-[#44160D] rounded-xs p-3 flex justify-between gap-2.5 cursor-pointer shadow-2xs transition prod-card" data-id="${p.id}">
-                                    <div class="min-w-0 flex-1 flex flex-col justify-between">
-                                        <div>
-                                            <div class="flex items-center gap-1.5 mb-1 flex-wrap">
-                                                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-[#44160D] border border-amber-200/80 truncate max-w-[140px]">
-                                                    ${p.categoria}
-                                                </span>
-                                                ${p.en_camino > 0 ? `
-                                                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
-                                                        +${formatQty(p.en_camino)} camino
-                                                    </span>
-                                                ` : ''}
-                                            </div>
-                                            <h3 class="text-xs font-bold text-gray-900 line-clamp-2 leading-snug" title="${p.descripcion}">
-                                                ${p.descripcion}
-                                            </h3>
-                                            <p class="text-[11px] font-mono text-gray-500 mt-0.5">[${p.codigo}]</p>
-                                        </div>
-                                        <div class="mt-2.5 space-y-0.5 text-[11px]">
-                                            <p class="text-gray-600">
-                                                A la mano: <strong class="${total > 0 ? 'text-gray-900' : 'text-[#B11917]'}">${formatQty(total)} Und</strong>
-                                            </p>
+                        ${filtered.map(p => `
+                            <div class="bg-white border border-gray-300 hover:border-[#44160D] rounded-xs p-3 flex justify-between gap-2.5 cursor-pointer shadow-2xs transition prod-card" data-id="${p.id}">
+                                <div class="min-w-0 flex-1 flex flex-col justify-between">
+                                    <div>
+                                        <div class="flex items-center gap-1.5 mb-1 flex-wrap">
+                                            <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-[#44160D] border border-amber-200/80 truncate max-w-[140px]">
+                                                ${p.categoria}
+                                            </span>
                                             ${p.en_camino > 0 ? `
-                                                <p class="text-sky-700 font-semibold">
-                                                    En camino: <strong>${formatQty(p.en_camino)} Und</strong>
-                                                </p>
+                                                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
+                                                    +${formatQty(p.en_camino)} camino
+                                                </span>
                                             ` : ''}
-                                            <p class="text-[#8B2318]">
-                                                Costo: <strong>${formatMoney(p.costo_promedio)}</strong>
-                                            </p>
                                         </div>
+                                        <h3 class="text-xs font-bold text-gray-900 line-clamp-2 leading-snug" title="${p.descripcion}">
+                                            ${p.descripcion}
+                                        </h3>
+                                        <p class="text-[11px] font-mono text-gray-500 mt-0.5">[${p.codigo}]</p>
                                     </div>
-                                    <img src="${p.imagen_url || PLACEHOLDER_IMG}" alt="${p.codigo}"
-                                         class="w-16 h-16 rounded object-cover border border-gray-200 shrink-0 self-center bg-gray-50">
+                                    <div class="mt-2.5 space-y-0.5 text-[11px]">
+                                        <p class="text-gray-600">
+                                            Disponible: <strong class="${p.disponible > 0 ? 'text-gray-900' : 'text-[#B11917]'}">${formatQty(p.disponible)} Und</strong>
+                                        </p>
+                                        ${p.en_camino > 0 ? `
+                                            <p class="text-sky-700 font-semibold">
+                                                En camino: <strong>${formatQty(p.en_camino)} Und</strong>
+                                            </p>
+                                        ` : ''}
+                                        <p class="text-[#8B2318]">
+                                            Costo: <strong>${formatMoney(p.costo_promedio)}</strong>
+                                        </p>
+                                    </div>
                                 </div>
-                            `;
-                        }).join('')}
+                                <img src="${p.imagen_url || PLACEHOLDER_IMG}" alt="${p.codigo}"
+                                     class="w-16 h-16 rounded object-cover border border-gray-200 shrink-0 self-center bg-gray-50">
+                            </div>
+                        `).join('')}
                     </div>
                 `;
             } else {
@@ -258,39 +256,36 @@ export const ProductosModule = {
                                     <th class="py-2 px-3">Código</th>
                                     <th class="py-2 px-3">Descripción</th>
                                     <th class="py-2 px-3 hidden md:table-cell">Categoría</th>
-                                    <th class="py-2 px-3 text-right hidden sm:table-cell">General</th>
-                                    <th class="py-2 px-3 text-right hidden sm:table-cell">Tienda</th>
-                                    <th class="py-2 px-3 text-right">A la mano</th>
+                                    <th class="py-2 px-3 text-right hidden sm:table-cell text-emerald-800">Entradas</th>
+                                    <th class="py-2 px-3 text-right hidden sm:table-cell text-[#44160D]">Salidas</th>
+                                    <th class="py-2 px-3 text-right">Disponible</th>
                                     <th class="py-2 px-3 text-right text-sky-800">En camino</th>
                                     <th class="py-2 px-3 text-right">Costo</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-200">
-                                ${filtered.map(p => {
-                                    const total = p.stock_general + p.stock_tienda;
-                                    return `
-                                        <tr class="hover:bg-amber-50/40 cursor-pointer prod-card" data-id="${p.id}">
-                                            <td class="py-2 px-3">
-                                                <img src="${p.imagen_url || PLACEHOLDER_IMG}" class="w-8 h-8 rounded object-cover border border-gray-200">
-                                            </td>
-                                            <td class="py-2 px-3 font-mono font-bold text-[#44160D] whitespace-nowrap">${p.codigo}</td>
-                                            <td class="py-2 px-3 font-medium text-gray-900">
-                                                <div>${p.descripcion}</div>
-                                                <span class="md:hidden inline-block mt-0.5 text-[10px] px-1.5 py-0.2 bg-amber-50 text-[#44160D] border border-amber-200 rounded">${p.categoria}</span>
-                                            </td>
-                                            <td class="py-2 px-3 hidden md:table-cell">
-                                                <span class="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-[#44160D] border border-amber-200">${p.categoria}</span>
-                                            </td>
-                                            <td class="py-2 px-3 text-right hidden sm:table-cell">${formatQty(p.stock_general)}</td>
-                                            <td class="py-2 px-3 text-right hidden sm:table-cell">${formatQty(p.stock_tienda)}</td>
-                                            <td class="py-2 px-3 text-right font-bold ${total > 0 ? 'text-gray-900' : 'text-[#B11917]'}">${formatQty(total)}</td>
-                                            <td class="py-2 px-3 text-right font-bold ${p.en_camino > 0 ? 'text-sky-700' : 'text-gray-400'}">
-                                                ${p.en_camino > 0 ? `+${formatQty(p.en_camino)}` : '0,00'}
-                                            </td>
-                                            <td class="py-2 px-3 text-right font-semibold text-[#8B2318] whitespace-nowrap">${formatMoney(p.costo_promedio)}</td>
-                                        </tr>
-                                    `;
-                                }).join('')}
+                                ${filtered.map(p => `
+                                    <tr class="hover:bg-amber-50/40 cursor-pointer prod-card" data-id="${p.id}">
+                                        <td class="py-2 px-3">
+                                            <img src="${p.imagen_url || PLACEHOLDER_IMG}" class="w-8 h-8 rounded object-cover border border-gray-200">
+                                        </td>
+                                        <td class="py-2 px-3 font-mono font-bold text-[#44160D] whitespace-nowrap">${p.codigo}</td>
+                                        <td class="py-2 px-3 font-medium text-gray-900">
+                                            <div>${p.descripcion}</div>
+                                            <span class="md:hidden inline-block mt-0.5 text-[10px] px-1.5 py-0.2 bg-amber-50 text-[#44160D] border border-amber-200 rounded">${p.categoria}</span>
+                                        </td>
+                                        <td class="py-2 px-3 hidden md:table-cell">
+                                            <span class="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-[#44160D] border border-amber-200">${p.categoria}</span>
+                                        </td>
+                                        <td class="py-2 px-3 text-right hidden sm:table-cell text-emerald-700">${formatQty(p.comprado)}</td>
+                                        <td class="py-2 px-3 text-right hidden sm:table-cell text-[#44160D]">${formatQty(p.salido)}</td>
+                                        <td class="py-2 px-3 text-right font-bold ${p.disponible > 0 ? 'text-gray-900' : 'text-[#B11917]'}">${formatQty(p.disponible)}</td>
+                                        <td class="py-2 px-3 text-right font-bold ${p.en_camino > 0 ? 'text-sky-700' : 'text-gray-400'}">
+                                            ${p.en_camino > 0 ? `+${formatQty(p.en_camino)}` : '0,00'}
+                                        </td>
+                                        <td class="py-2 px-3 text-right font-semibold text-[#8B2318] whitespace-nowrap">${formatMoney(p.costo_promedio)}</td>
+                                    </tr>
+                                `).join('')}
                             </tbody>
                         </table>
                     </div>
@@ -393,11 +388,12 @@ export const ProductosModule = {
             descripcion: '',
             categoria: 'General',
             costo_promedio: 0,
-            stock_general: 0,
-            stock_tienda: 0,
+            comprado: 0,
+            salido: 0,
+            disponible: 0,
             imagen_url: ''
         };
-        let movimientos = [];
+        let kardex = [];
         let enCamino = 0;
 
         const { data: allCats } = await supabase.from('productos').select('categoria');
@@ -413,7 +409,7 @@ export const ProductosModule = {
             ]);
 
             let comprado = 0;
-            let trasladado = 0;
+            let salido = 0;
             let costoTotal = 0;
 
             (cDet || []).forEach(c => {
@@ -422,52 +418,67 @@ export const ProductosModule = {
                 if (c.compras.estado === 'CONFIRMADO') {
                     comprado += qty;
                     costoTotal += qty * cost;
-                } else if (c.compras.estado === 'POR_LLEGAR') {
-                    enCamino += qty;
-                }
-
-                if (['CONFIRMADO', 'POR_LLEGAR'].includes(c.compras.estado)) {
-                    movimientos.push({
+                    kardex.push({
                         fecha: c.compras.fecha,
                         doc: c.compras.codigo_doc,
                         docId: c.compras.id,
                         mod: 'compras',
-                        tipo: c.compras.estado === 'POR_LLEGAR' ? `En Camino (ETA: ${c.compras.fecha_eta || 'Pend.'})` : 'Entrada Compra',
-                        ubicacion: 'Almacén General',
-                        cantidad: `+${formatQty(c.cantidad)}`,
-                        color: c.compras.estado === 'POR_LLEGAR' ? 'text-sky-700' : 'text-emerald-700'
+                        concepto: 'Entrada por Compra',
+                        entrada: qty,
+                        salida: 0,
+                        enCamino: false
+                    });
+                } else if (c.compras.estado === 'POR_LLEGAR') {
+                    enCamino += qty;
+                    kardex.push({
+                        fecha: c.compras.fecha,
+                        doc: c.compras.codigo_doc,
+                        docId: c.compras.id,
+                        mod: 'compras',
+                        concepto: `Por Llegar (ETA: ${c.compras.fecha_eta || 'Pend.'})`,
+                        entrada: qty,
+                        salida: 0,
+                        enCamino: true
                     });
                 }
             });
 
             (tDet || []).forEach(t => {
                 if (t.traslados.estado === 'CONFIRMADO') {
-                    trasladado += Number(t.cantidad) || 0;
-                    movimientos.push({
+                    const qty = Number(t.cantidad) || 0;
+                    salido += qty;
+                    kardex.push({
                         fecha: t.traslados.fecha,
                         doc: t.traslados.codigo_doc,
                         docId: t.traslados.id,
                         mod: 'traslados',
-                        tipo: 'Traslado Interno',
-                        ubicacion: 'General ➔ Tienda',
-                        cantidad: formatQty(t.cantidad),
-                        color: 'text-[#44160D]'
+                        concepto: 'Salida a Tienda',
+                        entrada: 0,
+                        salida: qty,
+                        enCamino: false
                     });
                 }
+            });
+
+            // Orden cronológico ascendente para calcular saldo acumulado línea por línea
+            kardex.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.doc.localeCompare(b.doc));
+            let runningSaldo = 0;
+            kardex = kardex.map(k => {
+                if (!k.enCamino) {
+                    runningSaldo += k.entrada - k.salida;
+                }
+                return { ...k, saldo: runningSaldo };
             });
 
             p = {
                 ...prod,
                 categoria: (prod.categoria && prod.categoria.trim()) ? prod.categoria.trim() : 'General',
-                stock_general: comprado - trasladado,
-                stock_tienda: trasladado,
+                comprado,
+                salido,
+                disponible: comprado - salido,
                 costo_promedio: comprado > 0 ? (costoTotal / comprado) : (Number(prod.costo_promedio) || 0)
             };
-
-            movimientos.sort((a, b) => b.fecha.localeCompare(a.fecha));
         }
-
-        const totalStock = (Number(p.stock_general) || 0) + (Number(p.stock_tienda) || 0);
 
         container.innerHTML = `
             <div class="bg-white border-b border-gray-300 px-3 md:px-5 py-2 flex items-center justify-between flex-wrap gap-2">
@@ -488,8 +499,8 @@ export const ProductosModule = {
                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
                             </span>
                             <div class="leading-tight">
-                                <span class="block text-[10px] text-gray-500">A la mano</span>
-                                <span class="block text-xs font-extrabold text-gray-900">${formatQty(totalStock)}</span>
+                                <span class="block text-[10px] text-gray-500">Disponible</span>
+                                <span class="block text-xs font-extrabold ${p.disponible > 0 ? 'text-gray-900' : 'text-[#B11917]'}">${formatQty(p.disponible)}</span>
                             </div>
                         </div>
                         <div class="flex items-center gap-1.5 border border-sky-200 px-2.5 py-1 rounded bg-sky-50/70">
@@ -524,7 +535,7 @@ export const ProductosModule = {
 
                     <div class="border-b border-gray-300 flex gap-6 text-xs font-semibold mb-5">
                         <span class="border-t-2 border-x border-gray-300 border-t-[#44160D] bg-white px-4 py-2 -mb-px text-gray-900">
-                            Información general
+                            Información general y Kardex
                         </span>
                     </div>
 
@@ -564,47 +575,55 @@ export const ProductosModule = {
                                 </div>
                             </div>
                             <div class="grid grid-cols-3 items-center gap-2">
-                                <label class="font-bold text-gray-700">Almacén General</label>
-                                <div class="col-span-2 font-semibold">${formatQty(p.stock_general)} Unidades</div>
+                                <label class="font-bold text-gray-700">Total Entradas</label>
+                                <div class="col-span-2 font-semibold text-emerald-700">+${formatQty(p.comprado)} Unidades</div>
                             </div>
                             <div class="grid grid-cols-3 items-center gap-2">
-                                <label class="font-bold text-gray-700">Almacén Tienda</label>
-                                <div class="col-span-2 font-semibold text-[#44160D]">${formatQty(p.stock_tienda)} Unidades</div>
+                                <label class="font-bold text-gray-700">Total Salidas (Tienda)</label>
+                                <div class="col-span-2 font-semibold text-[#44160D]">-${formatQty(p.salido)} Unidades</div>
                             </div>
                             <div class="grid grid-cols-3 items-center gap-2">
-                                <label class="font-bold text-sky-800">En Camino (ETA)</label>
-                                <div class="col-span-2 font-bold text-sky-700">${formatQty(enCamino)} Unidades</div>
+                                <label class="font-bold text-gray-900">Saldo Disponible</label>
+                                <div class="col-span-2 font-extrabold text-gray-900">${formatQty(p.disponible)} Unidades</div>
                             </div>
                         </div>
                     </div>
 
                     ${productId ? `
-                        <h4 class="text-xs font-bold uppercase text-gray-600 mb-2">Historial de movimientos y entregas</h4>
+                        <h4 class="text-xs font-bold uppercase text-gray-600 mb-2">Kardex de Movimientos</h4>
                         <div class="overflow-x-auto border border-gray-200 rounded-xs">
                             <table class="w-full text-left border-collapse text-xs">
                                 <thead>
                                     <tr class="border-b border-gray-300 bg-gray-50 text-gray-600 font-bold">
                                         <th class="py-2 px-3">Fecha</th>
                                         <th class="py-2 px-3">Documento</th>
-                                        <th class="py-2 px-3">Operación</th>
-                                        <th class="py-2 px-3 hidden sm:table-cell">Ubicación</th>
-                                        <th class="py-2 px-3 text-right">Cantidad</th>
+                                        <th class="py-2 px-3">Concepto</th>
+                                        <th class="py-2 px-3 text-right text-emerald-800">Entrada (+)</th>
+                                        <th class="py-2 px-3 text-right text-[#44160D]">Salida (-)</th>
+                                        <th class="py-2 px-3 text-right">Saldo</th>
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-gray-200">
-                                    ${movimientos.map(m => `
-                                        <tr class="hover:bg-gray-50">
-                                            <td class="py-2 px-3 text-gray-600 whitespace-nowrap">${m.fecha}</td>
+                                    ${kardex.map(k => `
+                                        <tr class="hover:bg-gray-50 ${k.enCamino ? 'bg-sky-50/40' : ''}">
+                                            <td class="py-2 px-3 text-gray-600 whitespace-nowrap">${k.fecha}</td>
                                             <td class="py-2 px-3">
-                                                <button class="mov-link font-mono font-bold text-[#44160D] hover:underline" data-mod="${m.mod}" data-id="${m.docId}">
-                                                    ${m.doc}
+                                                <button class="mov-link font-mono font-bold text-[#44160D] hover:underline" data-mod="${k.mod}" data-id="${k.docId}">
+                                                    ${k.doc}
                                                 </button>
                                             </td>
-                                            <td class="py-2 px-3">${m.tipo}</td>
-                                            <td class="py-2 px-3 text-gray-600 hidden sm:table-cell">${m.ubicacion}</td>
-                                            <td class="py-2 px-3 text-right font-bold ${m.color}">${m.cantidad}</td>
+                                            <td class="py-2 px-3 ${k.enCamino ? 'text-sky-700 font-semibold' : ''}">${k.concepto}</td>
+                                            <td class="py-2 px-3 text-right font-bold text-emerald-700">
+                                                ${k.entrada > 0 ? `+${formatQty(k.entrada)}` : '—'}
+                                            </td>
+                                            <td class="py-2 px-3 text-right font-bold text-[#B11917]">
+                                                ${k.salida > 0 ? `-${formatQty(k.salida)}` : '—'}
+                                            </td>
+                                            <td class="py-2 px-3 text-right font-extrabold text-gray-900">
+                                                ${k.enCamino ? '<span class="text-sky-700 font-normal">En tránsito</span>' : formatQty(k.saldo)}
+                                            </td>
                                         </tr>
-                                    `).join('') || `<tr><td colspan="5" class="py-6 text-center text-gray-400">Sin movimientos registrados aún.</td></tr>`}
+                                    `).join('') || `<tr><td colspan="6" class="py-6 text-center text-gray-400">Sin movimientos registrados aún.</td></tr>`}
                                 </tbody>
                             </table>
                         </div>
